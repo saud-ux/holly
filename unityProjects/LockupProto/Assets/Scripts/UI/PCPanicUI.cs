@@ -1,0 +1,572 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+using PCLockdown.Core;
+using PCLockdown.Environment;
+using PCLockdown.Gameplay;
+using PCLockdown.Moderation;
+
+namespace PCLockdown.UI
+{
+    /// <summary>
+    /// Full WHO BROKE IT? runtime UI (zero external TMP dependency — uses LegacyRuntime.ttf).
+    /// Covers: Main Menu (SERVER LIST / PRIVATE ROOM / SETTINGS / ADMIN BANS), 16-player Elevated Lobby Host Console,
+    /// In-Game HUD (12 tasks + [E] prompt + Security Cameras), Timed Task Progress Modal (OS/Drivers/Files),
+    /// 16-Player Emergency Meeting & Voting + Moderated Chat, Reversible Player Ban/Unban Panel, and End Screen.
+    /// </summary>
+    public class PCPanicUI : MonoBehaviour
+    {
+        [Header("Scene Links")]
+        [SerializeField] private PlayerController localPlayer;
+        [SerializeField] private PlayerInteractor localInteractor;
+        [SerializeField] private ChatModerationGuard chatGuard;
+        [SerializeField] private Transform lobbySpawnAnchor;
+        [SerializeField] private Transform matchSpawnAnchor;
+
+        private enum SubPanel { None, ServerList, PrivateRoom, Settings, AdminBans }
+        private enum SettingsTab { Controls, Graphics, AudioMic }
+
+        private SubPanel activeSub = SubPanel.None;
+        private SettingsTab activeSettingsTab = SettingsTab.AudioMic;
+        private bool showCameraOverlay = false;
+
+        // Timed task state
+        private TaskStation activeTimedTask;
+        private float timedElapsed = 0f;
+
+        // Chat & Admin Ban state
+        private string chatInput = "";
+        private string banNameInput = "";
+        private string banReasonInput = "مخالفة قوانين الغرفة";
+        private readonly List<string> chatLog = new List<string>
+        {
+            "[System] مرحباً بكم في WHO BROKE IT? (16 لاعب) — ممنوع الشتم (حظر حساب قابل للإزالة من الهوست)."
+        };
+        private string joinCodeInput = "";
+        private string toastMsg = "";
+        private float toastUntil = 0f;
+
+        // GUI styles
+        private GUIStyle titleStyle;
+        private GUIStyle headerStyle;
+        private GUIStyle bodyStyle;
+        private GUIStyle btnStyle;
+        private GUIStyle promptStyle;
+        private GUIStyle boxStyle;
+        private bool stylesReady = false;
+
+        public void Configure(PlayerController pc, PlayerInteractor pi, ChatModerationGuard guard, Transform lobbyPt, Transform matchPt)
+        {
+            localPlayer = pc;
+            localInteractor = pi;
+            chatGuard = guard;
+            lobbySpawnAnchor = lobbyPt;
+            matchSpawnAnchor = matchPt;
+        }
+
+        private void OnEnable()
+        {
+            TaskStation.OnTimedTaskRequested += HandleTimedTask;
+        }
+
+        private void OnDisable()
+        {
+            TaskStation.OnTimedTaskRequested -= HandleTimedTask;
+            if (GameManager.Instance != null)
+                GameManager.Instance.OnPhaseChanged -= HandlePhaseChanged;
+        }
+
+        private void Start()
+        {
+            if (chatGuard == null) chatGuard = Object.FindAnyObjectByType<ChatModerationGuard>();
+            if (chatGuard != null)
+            {
+                chatGuard.OnMessageApproved.AddListener(m => chatLog.Add($"[Chat] أنت: {m}"));
+                chatGuard.OnMessageBlocked.AddListener(err => { chatLog.Add($"[Moderation] {err}"); ShowToast(err); });
+            }
+            if (GameManager.Instance != null)
+            {
+                GameManager.Instance.OnPhaseChanged -= HandlePhaseChanged;
+                GameManager.Instance.OnPhaseChanged += HandlePhaseChanged;
+            }
+        }
+
+        private void Update()
+        {
+            if (activeTimedTask != null)
+            {
+                timedElapsed += Time.deltaTime;
+                float pct = Mathf.Clamp01(timedElapsed / Mathf.Max(0.5f, activeTimedTask.DurationSeconds));
+                TaskManager.Instance?.SetProgress(activeTimedTask.TaskId, pct);
+                if (pct >= 1f)
+                {
+                    ShowToast($"اكتملت المهمة: {TaskManager.Instance?.GetTask(activeTimedTask.TaskId)?.titleAr}");
+                    activeTimedTask = null;
+                    timedElapsed = 0f;
+                }
+            }
+
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                if (activeTimedTask != null) { activeTimedTask = null; timedElapsed = 0f; }
+                else if (activeSub != SubPanel.None) activeSub = SubPanel.None;
+                else if (showCameraOverlay) showCameraOverlay = false;
+                else if (GameManager.Instance != null && GameManager.Instance.CurrentPhase == GamePhase.Playing) activeSub = SubPanel.Settings;
+            }
+        }
+
+        private void HandleTimedTask(TaskStation station)
+        {
+            if (station == null) return;
+            activeTimedTask = station;
+            timedElapsed = 0f;
+        }
+
+        private void HandlePhaseChanged(GamePhase phase)
+        {
+            activeSub = SubPanel.None;
+            activeTimedTask = null;
+            showCameraOverlay = false;
+
+            if (localPlayer != null)
+            {
+                if (phase == GamePhase.Lobby && lobbySpawnAnchor != null)
+                    localPlayer.Teleport(lobbySpawnAnchor.position, lobbySpawnAnchor.rotation);
+                else if (phase == GamePhase.Playing && matchSpawnAnchor != null)
+                    localPlayer.Teleport(matchSpawnAnchor.position, matchSpawnAnchor.rotation);
+            }
+        }
+
+        private void ShowToast(string msg)
+        {
+            toastMsg = msg;
+            toastUntil = Time.time + 3.5f;
+        }
+
+        private void InitStyles()
+        {
+            if (stylesReady) return;
+            stylesReady = true;
+
+            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 42, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+            titleStyle.normal.textColor = new Color(0.92f, 0.97f, 1f);
+
+            headerStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold };
+            headerStyle.normal.textColor = new Color(0.45f, 0.86f, 1f);
+
+            bodyStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
+            bodyStyle.normal.textColor = new Color(0.92f, 0.95f, 0.98f);
+
+            btnStyle = new GUIStyle(GUI.skin.button) { fontSize = 14, fontStyle = FontStyle.Bold, padding = new RectOffset(14, 14, 8, 8) };
+            btnStyle.normal.textColor = Color.white;
+
+            promptStyle = new GUIStyle(GUI.skin.box) { fontSize = 17, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            promptStyle.normal.textColor = new Color(0.98f, 0.92f, 0.42f);
+
+            boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(14, 14, 12, 12) };
+        }
+
+        private void OnGUI()
+        {
+            InitStyles();
+            if (GameManager.Instance == null) return;
+
+            GamePhase phase = GameManager.Instance.CurrentPhase;
+
+            switch (phase)
+            {
+                case GamePhase.MainMenu:
+                    DrawMainMenu();
+                    break;
+                case GamePhase.Lobby:
+                    DrawLobbyHUD();
+                    break;
+                case GamePhase.Playing:
+                    DrawPlayingHUD();
+                    break;
+                case GamePhase.Meeting:
+                    DrawMeetingUI();
+                    break;
+                case GamePhase.TechWin:
+                case GamePhase.SaboteurWin:
+                    DrawEndScreen(phase == GamePhase.TechWin);
+                    break;
+            }
+
+            if (activeSub != SubPanel.None) DrawSubPanel();
+            if (Time.time < toastUntil && !string.IsNullOrEmpty(toastMsg))
+            {
+                Rect tr = new Rect(Screen.width * 0.5f - 230, 18, 460, 42);
+                GUI.color = new Color(0.06f, 0.12f, 0.20f, 0.94f);
+                GUI.Box(tr, "", boxStyle);
+                GUI.color = Color.white;
+                GUI.Label(tr, toastMsg, promptStyle);
+            }
+        }
+
+        private void DrawMainMenu()
+        {
+            // Dark frosted left sidebar matching PDF Page 1
+            GUI.color = new Color(0.04f, 0.09f, 0.16f, 0.84f);
+            GUI.Box(new Rect(36, 36, 360, Screen.height - 72), "", boxStyle);
+            GUI.color = Color.white;
+
+            GUI.Label(new Rect(60, 62, 320, 56), $"{PCPanicConfig.GameTitle}", titleStyle);
+            GUI.Label(new Rect(62, 118, 320, 38), "16-Player Ocean Research Lab • PC Building & Social Deduction", bodyStyle);
+
+            float y = 185;
+            if (GUI.Button(new Rect(62, y, 306, 48), "PLAY — ENTER LOBBY (16)", btnStyle))
+                GameManager.Instance.EnterLobby();
+            y += 62;
+            if (GUI.Button(new Rect(62, y, 306, 46), "SERVER LIST", btnStyle))
+                activeSub = SubPanel.ServerList;
+            y += 58;
+            if (GUI.Button(new Rect(62, y, 306, 46), "PRIVATE ROOM", btnStyle))
+                activeSub = SubPanel.PrivateRoom;
+            y += 58;
+            if (GUI.Button(new Rect(62, y, 306, 46), "SETTINGS", btnStyle))
+                activeSub = SubPanel.Settings;
+            y += 58;
+            if (GUI.Button(new Rect(62, y, 306, 42), "ADMIN / BANS (فك الحظر)", btnStyle))
+                activeSub = SubPanel.AdminBans;
+
+            // Quick category pills matching PDF Page 1
+            y += 56;
+            if (GUI.Button(new Rect(62, y, 98, 34), "CONTROLS")) { activeSettingsTab = SettingsTab.Controls; activeSub = SubPanel.Settings; }
+            if (GUI.Button(new Rect(166, y, 98, 34), "GRAPHICS")) { activeSettingsTab = SettingsTab.Graphics; activeSub = SubPanel.Settings; }
+            if (GUI.Button(new Rect(270, y, 98, 34), "AUDIO & MIC")) { activeSettingsTab = SettingsTab.AudioMic; activeSub = SubPanel.Settings; }
+
+            GUI.Label(new Rect(62, Screen.height - 86, 260, 40), $"{PCPanicConfig.Version}\nPress ESC to Quit", bodyStyle);
+        }
+
+        private void DrawLobbyHUD()
+        {
+            var gm = GameManager.Instance;
+            int secs = Mathf.CeilToInt(gm.LobbyTimer);
+
+            // Top countdown display matching PDF Page 4 ("MATCH STARTING IN 0:45")
+            Rect cr = new Rect(Screen.width * 0.5f - 170, 18, 340, 74);
+            GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.90f);
+            GUI.Box(cr, "", boxStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(cr.x + 12, cr.y + 8, 316, 26), "MATCH STARTING IN", headerStyle);
+            GUI.Label(new Rect(cr.x + 12, cr.y + 34, 316, 32), $"0:{secs:00}   |   Players: {gm.Players.Count}/{gm.MaxPlayers}   |   Code: {PCPanicConfig.PrivateRoomCode}", bodyStyle);
+
+            // Host Console on right
+            Rect hr = new Rect(Screen.width - 310, 110, 290, 272);
+            GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.92f);
+            GUI.Box(hr, "", boxStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "HOST CONSOLE (LOBBY)", headerStyle);
+            GUI.Label(new Rect(hr.x + 16, hr.y + 44, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
+
+            for (int i = 1; i <= 3; i++)
+            {
+                GUI.backgroundColor = gm.ImpostorCount == i ? new Color(0.92f, 0.28f, 0.22f) : Color.gray;
+                if (GUI.Button(new Rect(hr.x + 16 + (i - 1) * 86, hr.y + 72, 78, 34), $"{i} Imp"))
+                    gm.SetImpostorCount(i);
+            }
+            GUI.backgroundColor = new Color(0.16f, 0.72f, 0.36f);
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 126, 256, 46), "START MATCH", btnStyle))
+                gm.StartMatch();
+            GUI.backgroundColor = Color.white;
+
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 184, 122, 34), "SETTINGS")) activeSub = SubPanel.Settings;
+            if (GUI.Button(new Rect(hr.x + 150, hr.y + 184, 122, 34), "BANS (Admin)")) activeSub = SubPanel.AdminBans;
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 224, 256, 30), "MAIN MENU")) gm.ReturnToMainMenu();
+        }
+
+        private void DrawPlayingHUD()
+        {
+            var gm = GameManager.Instance;
+            int min = Mathf.FloorToInt(gm.RemainingTime / 60f);
+            int sec = Mathf.FloorToInt(gm.RemainingTime % 60f);
+            string roleStr = gm.LocalPlayer != null && gm.LocalPlayer.role == PlayerRole.Impostor ? "IMPOSTOR (Saboteur)" : "TECHNICIAN";
+            int aliveCount = 0;
+            foreach (var p in gm.Players) if (p.isAlive) aliveCount++;
+
+            // Top-left status bar
+            GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.86f);
+            GUI.Box(new Rect(14, 14, 330, 112), "", boxStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(28, 22, 300, 24), $"{PCPanicConfig.GameTitle}  •  {roleStr}", headerStyle);
+            GUI.Label(new Rect(28, 48, 300, 22), $"Time: {min:00}:{sec:00}   |   Alive: {aliveCount}/{gm.MaxPlayers}", bodyStyle);
+            GUI.Label(new Rect(28, 70, 300, 22), $"Power: {(gm.PowerOnline ? "ONLINE" : "OFFLINE (Fix Breaker!)")}   |   Mic: {Mathf.RoundToInt(PCPanicConfig.ProximityVoiceMeters)}m", bodyStyle);
+            GUI.Label(new Rect(28, 92, 300, 22), "WASD Move • RMB Look • [V] Cam • [E] Use • [Q] Drop", bodyStyle);
+
+            // Top-right 12 tasks tracker
+            if (TaskManager.Instance != null)
+            {
+                Rect tr = new Rect(Screen.width - 332, 14, 318, 326);
+                GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.84f);
+                GUI.Box(tr, "", boxStyle);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(tr.x + 12, tr.y + 8, 294, 24), $"TASKS ({TaskManager.Instance.CoreCompletedCount}/{TaskManager.Instance.CoreTotalCount})", headerStyle);
+
+                float ty = tr.y + 36;
+                foreach (var t in TaskManager.Instance.Tasks)
+                {
+                    string mark = t.isComplete ? "[✓]" : (t.progress > 0f ? $"[{Mathf.RoundToInt(t.progress * 100)}%]" : "[ ]");
+                    GUI.Label(new Rect(tr.x + 12, ty, 296, 21), $"{mark} {t.number}. {t.titleAr} ({t.roomAr})", bodyStyle);
+                    ty += 22;
+                }
+            }
+
+            // Bottom quick buttons
+            if (GUI.Button(new Rect(14, Screen.height - 52, 118, 36), showCameraOverlay ? "CLOSE CAM" : "CAMERAS"))
+                showCameraOverlay = !showCameraOverlay;
+            if (GUI.Button(new Rect(140, Screen.height - 52, 130, 36), "MEETING BTN"))
+                gm.TriggerEmergencyMeeting();
+            if (GUI.Button(new Rect(278, Screen.height - 52, 108, 36), "SETTINGS"))
+                activeSub = SubPanel.Settings;
+            if (GUI.Button(new Rect(394, Screen.height - 52, 126, 36), "ADMIN / BANS"))
+                activeSub = SubPanel.AdminBans;
+
+            // Context interaction prompt (e.g., "INSTALL GPU [E]" matching PDF Page 6)
+            if (localInteractor != null && !string.IsNullOrEmpty(localInteractor.CurrentPrompt))
+            {
+                Rect pr = new Rect(Screen.width * 0.5f - 190, Screen.height - 116, 380, 44);
+                GUI.color = new Color(0.04f, 0.09f, 0.15f, 0.90f);
+                GUI.Box(pr, "", boxStyle);
+                GUI.color = Color.white;
+                GUI.Label(pr, localInteractor.CurrentPrompt, promptStyle);
+            }
+
+            // Security camera feed switcher overlay
+            if (showCameraOverlay && SecurityCameraRig.Instance != null)
+            {
+                Rect camRect = new Rect(Screen.width * 0.5f - 200, 74, 400, 86);
+                GUI.color = new Color(0.03f, 0.08f, 0.14f, 0.92f);
+                GUI.Box(camRect, "", boxStyle);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(camRect.x + 16, camRect.y + 10, 368, 26), $"SECURITY CAM: {SecurityCameraRig.Instance.CurrentLabel}", headerStyle);
+                if (GUI.Button(new Rect(camRect.x + 16, camRect.y + 42, 100, 30), "< PREV")) SecurityCameraRig.Instance.PrevCamera();
+                if (GUI.Button(new Rect(camRect.x + 284, camRect.y + 42, 100, 30), "NEXT >")) SecurityCameraRig.Instance.NextCamera();
+            }
+
+            // Timed task overlay (OS Install / Drivers / Download / Upload / Fuel)
+            if (activeTimedTask != null)
+            {
+                var task = TaskManager.Instance?.GetTask(activeTimedTask.TaskId);
+                float pct = task != null ? task.progress : 0f;
+                Rect mr = new Rect(Screen.width * 0.5f - 210, Screen.height * 0.5f - 75, 420, 150);
+                GUI.color = new Color(0.04f, 0.10f, 0.18f, 0.96f);
+                GUI.Box(mr, "", boxStyle);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(mr.x + 20, mr.y + 14, 380, 28), task != null ? task.titleAr : "Task In Progress", headerStyle);
+                GUI.Box(new Rect(mr.x + 20, mr.y + 54, 380, 28), "");
+                GUI.color = new Color(0.18f, 0.80f, 0.98f);
+                GUI.DrawTexture(new Rect(mr.x + 22, mr.y + 56, 376 * pct, 24), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(mr.x + 20, mr.y + 88, 200, 24), $"{Mathf.RoundToInt(pct * 100)}% Completed", bodyStyle);
+                if (GUI.Button(new Rect(mr.x + 280, mr.y + 98, 120, 34), "CANCEL")) { activeTimedTask = null; timedElapsed = 0f; }
+            }
+        }
+
+        private void DrawMeetingUI()
+        {
+            var gm = GameManager.Instance;
+            Rect r = new Rect(Screen.width * 0.5f - 460, Screen.height * 0.5f - 280, 920, 560);
+            GUI.color = new Color(0.04f, 0.09f, 0.16f, 0.96f);
+            GUI.Box(r, "", boxStyle);
+            GUI.color = Color.white;
+
+            GUI.Label(new Rect(r.x + 24, r.y + 14, 600, 34), "EMERGENCY MEETING & VOTING (16 PLAYERS)", headerStyle);
+            GUI.Label(new Rect(r.x + 24, r.y + 44, 600, 22), "اختاري مشتبهاً للتصويت وطرده أو تخطي التصويت — المايك مفتوح للجميع أثناء الاجتماع.", bodyStyle);
+
+            // 16 player voting grid (4 columns x 4 rows)
+            for (int i = 0; i < gm.Players.Count && i < 16; i++)
+            {
+                var p = gm.Players[i];
+                int col = i % 4;
+                int row = i / 4;
+                float px = r.x + 24 + col * 218;
+                float py = r.y + 80 + row * 68;
+
+                GUI.color = p.isAlive ? p.outfitColor : Color.gray;
+                GUI.Box(new Rect(px, py, 208, 58), "");
+                GUI.color = Color.white;
+                GUI.Label(new Rect(px + 8, py + 4, 192, 22), $"{p.displayName} ({p.colorNameAr})", bodyStyle);
+
+                if (p.isAlive)
+                {
+                    if (GUI.Button(new Rect(px + 8, py + 28, 192, 24), "VOTE"))
+                    {
+                        string res = gm.CastVoteAndResolve(i);
+                        ShowToast(res);
+                    }
+                }
+                else
+                {
+                    GUI.Label(new Rect(px + 8, py + 28, 192, 22), "مطرود / خارج الجولة", bodyStyle);
+                }
+            }
+
+            // Moderated Chat box (bottom of meeting modal)
+            float cy = r.y + 362;
+            GUI.Box(new Rect(r.x + 24, cy, 620, 128), "");
+            int start = Mathf.Max(0, chatLog.Count - 5);
+            float ly = cy + 6;
+            for (int i = start; i < chatLog.Count; i++)
+            {
+                GUI.Label(new Rect(r.x + 34, ly, 600, 22), chatLog[i], bodyStyle);
+                ly += 22;
+            }
+            chatInput = GUI.TextField(new Rect(r.x + 24, cy + 136, 490, 34), chatInput);
+            if (GUI.Button(new Rect(r.x + 524, cy + 136, 120, 34), "SEND") && !string.IsNullOrWhiteSpace(chatInput))
+            {
+                if (chatGuard != null) chatGuard.ValidateAndSendMessage(chatInput);
+                else chatLog.Add($"[Chat] أنت: {chatInput}");
+                chatInput = "";
+            }
+
+            if (GUI.Button(new Rect(r.x + 670, cy + 16, 222, 48), "SKIP VOTE", btnStyle))
+            {
+                string res = gm.CastVoteAndResolve(-1);
+                ShowToast(res);
+            }
+            if (GUI.Button(new Rect(r.x + 670, cy + 78, 222, 42), "RESUME GAME"))
+                gm.ResumeFromMeeting();
+        }
+
+        private void DrawEndScreen(bool techWon)
+        {
+            Rect r = new Rect(Screen.width * 0.5f - 280, Screen.height * 0.5f - 140, 560, 280);
+            GUI.color = new Color(0.04f, 0.09f, 0.16f, 0.96f);
+            GUI.Box(r, "", boxStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(r.x + 24, r.y + 28, 512, 42), techWon ? "TECHNICIANS WIN!" : "IMPOSTORS WIN!", titleStyle);
+            GUI.Label(new Rect(r.x + 24, r.y + 84, 512, 60), GameManager.Instance.LastResultMessage, bodyStyle);
+            if (GUI.Button(new Rect(r.x + 24, r.y + 190, 240, 48), "BACK TO LOBBY", btnStyle))
+                GameManager.Instance.EnterLobby();
+            if (GUI.Button(new Rect(r.x + 296, r.y + 190, 240, 48), "MAIN MENU", btnStyle))
+                GameManager.Instance.ReturnToMainMenu();
+        }
+
+        private void DrawSubPanel()
+        {
+            Rect r = new Rect(Screen.width * 0.5f - 250, Screen.height * 0.5f - 190, 500, 380);
+            GUI.color = new Color(0.04f, 0.09f, 0.16f, 0.96f);
+            GUI.Box(r, "", boxStyle);
+            GUI.color = Color.white;
+
+            if (GUI.Button(new Rect(r.x + 448, r.y + 10, 38, 30), "X")) activeSub = SubPanel.None;
+
+            if (activeSub == SubPanel.ServerList)
+            {
+                GUI.Label(new Rect(r.x + 20, r.y + 14, 380, 28), "SERVER LIST (Public Rooms)", headerStyle);
+                string[] servers = { "MENA #1 — 11/16 — Ping 38ms", "EU #2 — 14/16 — Ping 64ms", "ASIA #1 — 8/16 — Ping 92ms" };
+                for (int i = 0; i < servers.Length; i++)
+                {
+                    if (GUI.Button(new Rect(r.x + 20, r.y + 62 + i * 56, 460, 44), $"{servers[i]}   [JOIN]"))
+                    {
+                        activeSub = SubPanel.None;
+                        GameManager.Instance.EnterLobby();
+                    }
+                }
+            }
+            else if (activeSub == SubPanel.PrivateRoom)
+            {
+                GUI.Label(new Rect(r.x + 20, r.y + 14, 380, 28), "PRIVATE ROOM", headerStyle);
+                GUI.Label(new Rect(r.x + 20, r.y + 56, 460, 26), $"Your Room Code: {PCPanicConfig.PrivateRoomCode}", bodyStyle);
+                if (GUI.Button(new Rect(r.x + 20, r.y + 92, 220, 40), "NEW CODE")) PCPanicConfig.GenerateRoomCode();
+                if (GUI.Button(new Rect(r.x + 260, r.y + 92, 220, 40), "CREATE & ENTER"))
+                {
+                    activeSub = SubPanel.None;
+                    GameManager.Instance.EnterLobby();
+                }
+                GUI.Label(new Rect(r.x + 20, r.y + 160, 260, 24), "Or Join With Code:", bodyStyle);
+                joinCodeInput = GUI.TextField(new Rect(r.x + 20, r.y + 190, 300, 34), joinCodeInput);
+                if (GUI.Button(new Rect(r.x + 330, r.y + 190, 150, 34), "JOIN"))
+                {
+                    activeSub = SubPanel.None;
+                    GameManager.Instance.EnterLobby();
+                }
+            }
+            else if (activeSub == SubPanel.Settings)
+            {
+                GUI.Label(new Rect(r.x + 20, r.y + 14, 360, 28), "SETTINGS", headerStyle);
+                if (GUI.Button(new Rect(r.x + 20, r.y + 52, 146, 32), "CONTROLS")) activeSettingsTab = SettingsTab.Controls;
+                if (GUI.Button(new Rect(r.x + 176, r.y + 52, 146, 32), "GRAPHICS")) activeSettingsTab = SettingsTab.Graphics;
+                if (GUI.Button(new Rect(r.x + 332, r.y + 52, 148, 32), "AUDIO & MIC")) activeSettingsTab = SettingsTab.AudioMic;
+
+                float sy = r.y + 104;
+                if (activeSettingsTab == SettingsTab.Controls)
+                {
+                    GUI.Label(new Rect(r.x + 20, sy, 440, 24), $"Mouse Sensitivity: {PCPanicConfig.MouseSensitivity:0.0}", bodyStyle);
+                    PCPanicConfig.MouseSensitivity = GUI.HorizontalSlider(new Rect(r.x + 20, sy + 28, 440, 22), PCPanicConfig.MouseSensitivity, 0.5f, 5f);
+                    GUI.Label(new Rect(r.x + 20, sy + 72, 440, 120), "WASD — Move\nHold Right Mouse — Look (First-Person)\nV — Switch First-Person / Isometric Camera\nE — Interact / Pick Up / Install\nQ — Drop Held Part\nESC — Settings / Close Overlay", bodyStyle);
+                }
+                else if (activeSettingsTab == SettingsTab.Graphics)
+                {
+                    GUI.Label(new Rect(r.x + 20, sy, 440, 24), "Quality Preset:", bodyStyle);
+                    string[] qs = { "LOW", "MEDIUM", "HIGH" };
+                    for (int i = 0; i < qs.Length; i++)
+                    {
+                        if (GUI.Button(new Rect(r.x + 20 + i * 150, sy + 34, 138, 38), qs[i]))
+                        {
+                            PCPanicConfig.QualityPreset = i;
+                            QualitySettings.SetQualityLevel(Mathf.Min(i, QualitySettings.names.Length - 1));
+                            ShowToast($"Graphics: {qs[i]}");
+                        }
+                    }
+                }
+                else
+                {
+                    GUI.Label(new Rect(r.x + 20, sy, 440, 24), $"Master Volume: {Mathf.RoundToInt(PCPanicConfig.MasterVolume * 100)}%", bodyStyle);
+                    PCPanicConfig.MasterVolume = GUI.HorizontalSlider(new Rect(r.x + 20, sy + 28, 440, 22), PCPanicConfig.MasterVolume, 0f, 1f);
+                    AudioListener.volume = PCPanicConfig.MasterVolume;
+
+                    GUI.Label(new Rect(r.x + 20, sy + 74, 440, 24), $"Proximity Voice Range: {Mathf.RoundToInt(PCPanicConfig.ProximityVoiceMeters)} m  (4m – 35m)", bodyStyle);
+                    float range = GUI.HorizontalSlider(new Rect(r.x + 20, sy + 104, 440, 22), PCPanicConfig.ProximityVoiceMeters, 4f, 35f);
+                    PCPanicConfig.ProximityVoiceMeters = range;
+                    ProximityVoiceManager.Instance?.SetMaxHearingDistance(range);
+                    GUI.Label(new Rect(r.x + 20, sy + 140, 440, 48), "صوت ثلاثي الأبعاد (Linear 3D Audio): أي لاعب أبعد من المسافة المحددة يختفي صوته تماماً.", bodyStyle);
+                }
+            }
+            else if (activeSub == SubPanel.AdminBans)
+            {
+                var bm = PlayerBanManager.Instance;
+                GUI.Label(new Rect(r.x + 20, r.y + 14, 400, 28), "ADMIN / PLAYER BANS (قابل للإزالة)", headerStyle);
+                GUI.Label(new Rect(r.x + 20, r.y + 44, 460, 24), "حظر حساب/اسم اللاعب فقط (ليس باند هاردوير). اضغطي UNBAN لفك الحظر.", bodyStyle);
+
+                banNameInput = GUI.TextField(new Rect(r.x + 20, r.y + 76, 175, 30), banNameInput);
+                banReasonInput = GUI.TextField(new Rect(r.x + 202, r.y + 76, 175, 30), banReasonInput);
+                if (GUI.Button(new Rect(r.x + 384, r.y + 76, 96, 30), "BAN"))
+                {
+                    if (bm != null && !string.IsNullOrWhiteSpace(banNameInput))
+                    {
+                        string pid = banNameInput.Trim().ToLowerInvariant().Replace(" ", "_");
+                        bm.BanPlayer(pid, banNameInput.Trim(), banReasonInput, "Host");
+                        ShowToast($"تم حظر {banNameInput.Trim()}");
+                        banNameInput = "";
+                    }
+                }
+
+                float by = r.y + 120;
+                if (bm == null || bm.BannedPlayers.Count == 0)
+                {
+                    GUI.Label(new Rect(r.x + 20, by + 20, 460, 30), "لا يوجد لاعبون محظورون حالياً.", bodyStyle);
+                }
+                else
+                {
+                    int shown = 0;
+                    for (int i = bm.BannedPlayers.Count - 1; i >= 0 && shown < 5; i--, shown++)
+                    {
+                        var rec = bm.BannedPlayers[i];
+                        GUI.Box(new Rect(r.x + 20, by, 460, 42), "");
+                        GUI.Label(new Rect(r.x + 28, by + 4, 320, 34), $"{rec.playerName} — {rec.reason} ({rec.bannedAt})", bodyStyle);
+                        if (GUI.Button(new Rect(r.x + 362, by + 6, 110, 30), "UNBAN"))
+                        {
+                            bm.UnbanPlayer(rec.playerId);
+                            ShowToast($"تم فك الحظر عن {rec.playerName}");
+                            break;
+                        }
+                        by += 48;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace PCLockdown.Core
+{
+    public enum PlayerRole
+    {
+        Technician,
+        Impostor
+    }
+
+    [Serializable]
+    public class PlayerSlotInfo
+    {
+        public int slotIndex;          // 0..15
+        public string displayName;
+        public string colorNameAr;
+        public Color outfitColor;
+        public PlayerRole role;
+        public bool isAlive = true;
+        public bool isLocalPlayer = false;
+        public bool isBotPlaceholder = false;
+        public int votesReceived = 0;
+        public bool hasVoted = false;
+    }
+
+    /// <summary>
+    /// Holds 16-player match configuration, host impostor count (1..3), voice range (4m-35m),
+    /// and private room code for WHO BROKE IT?.
+    /// </summary>
+    public static class PCPanicConfig
+    {
+        public const int MaxPlayers = 16;
+        public const string GameTitle = "WHO BROKE IT?";
+        public const string Version = "v1.0.4";
+
+        public static int HostImpostorCount = 2;      // 1, 2, or 3
+        public static float ProximityVoiceMeters = 18f; // 4m - 35m
+        public static string PrivateRoomCode = "PCP-4821";
+        public static bool UseFirstPersonView = true;
+        public static float MouseSensitivity = 2.0f;
+        public static float MasterVolume = 0.85f;
+        public static int QualityPreset = 2;
+
+        public static readonly (string nameAr, string labelEn, Color color)[] CrewPalette16 = new (string, string, Color)[]
+        {
+            ("أحمر مرجاني",  "Red",      new Color(0.88f, 0.26f, 0.22f)),
+            ("أزرق بحري",    "Blue",     new Color(0.12f, 0.51f, 0.82f)),
+            ("أصفر عنبري",   "Yellow",   new Color(0.95f, 0.72f, 0.14f)),
+            ("أخضر زمردي",   "Green",    new Color(0.16f, 0.69f, 0.34f)),
+            ("برتقالي دافئ", "Orange",   new Color(0.94f, 0.43f, 0.13f)),
+            ("بنفسجي ملكي",  "Purple",   new Color(0.56f, 0.28f, 0.82f)),
+            ("وردي ناعم",    "Pink",     new Color(0.92f, 0.45f, 0.65f)),
+            ("سماوي فاتح",   "Cyan",     new Color(0.15f, 0.78f, 0.85f)),
+            ("ليموني",       "Lime",     new Color(0.58f, 0.84f, 0.20f)),
+            ("كحلي أنيق",    "Navy",     new Color(0.16f, 0.26f, 0.52f)),
+            ("عاجي كريمي",   "Cream",    new Color(0.91f, 0.88f, 0.80f)),
+            ("بني قهوة",     "Mocha",    new Color(0.46f, 0.31f, 0.22f)),
+            ("رمادي معدني",  "Slate",    new Color(0.44f, 0.50f, 0.56f)),
+            ("عنابي",        "Maroon",   new Color(0.58f, 0.14f, 0.22f)),
+            ("تركواز",       "Teal",     new Color(0.11f, 0.58f, 0.56f)),
+            ("خوخي",         "Peach",    new Color(0.95f, 0.62f, 0.46f)),
+        };
+
+        public static string GenerateRoomCode()
+        {
+            const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            System.Text.StringBuilder sb = new System.Text.StringBuilder("PCP-");
+            for (int i = 0; i < 4; i++)
+            {
+                sb.Append(chars[UnityEngine.Random.Range(0, chars.Length)]);
+            }
+            PrivateRoomCode = sb.ToString();
+            return PrivateRoomCode;
+        }
+
+        public static List<PlayerSlotInfo> BuildDefault16Roster(int impostorCount)
+        {
+            int clamped = Mathf.Clamp(impostorCount, 1, 3);
+            List<PlayerSlotInfo> list = new List<PlayerSlotInfo>(MaxPlayers);
+            for (int i = 0; i < MaxPlayers; i++)
+            {
+                var c = CrewPalette16[i];
+                list.Add(new PlayerSlotInfo
+                {
+                    slotIndex = i,
+                    displayName = i == 0 ? "أنت (Host)" : $"لاعب {i + 1}",
+                    colorNameAr = c.nameAr,
+                    outfitColor = c.color,
+                    role = PlayerRole.Technician,
+                    isAlive = true,
+                    isLocalPlayer = (i == 0),
+                    isBotPlaceholder = (i != 0)
+                });
+            }
+
+            // Pick unique impostor slots randomly
+            List<int> indices = new List<int>();
+            for (int i = 0; i < MaxPlayers; i++) indices.Add(i);
+            for (int n = 0; n < clamped; n++)
+            {
+                int pickIdx = UnityEngine.Random.Range(0, indices.Count);
+                int slot = indices[pickIdx];
+                indices.RemoveAt(pickIdx);
+                list[slot].role = PlayerRole.Impostor;
+            }
+            return list;
+        }
+    }
+}
