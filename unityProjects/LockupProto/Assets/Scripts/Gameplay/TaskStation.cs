@@ -55,6 +55,8 @@ namespace PCLockdown.Gameplay
                 return "الكهرباء مفصولة — أصلح القاطع أولاً";
             var t = TaskManager.Instance?.GetTask(taskId);
             if (t != null && t.isComplete) return $"مكتمل ✓ — {t.titleAr}";
+            var missing = TaskManager.Instance?.GetMissingPrerequisite(taskId);
+            if (missing != null) return $"أكمل أولاً: {missing.titleAr}";
             return promptLabel;
         }
 
@@ -64,6 +66,7 @@ namespace PCLockdown.Gameplay
             if (requiresPower && !GameManager.Instance.PowerOnline) return false;
             var t = TaskManager.Instance?.GetTask(taskId);
             if (t != null && t.isComplete) return false;
+            if (TaskManager.Instance?.GetMissingPrerequisite(taskId) != null) return false;
             return true;
         }
 

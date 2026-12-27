@@ -13,6 +13,22 @@ namespace PCLockdown.PCBuilding
 
         private bool hasDeliveredPC = false;
 
+        private void Awake()
+        {
+            GameManager.OnMatchReset += ResetRack;
+        }
+
+        private void OnDestroy()
+        {
+            GameManager.OnMatchReset -= ResetRack;
+        }
+
+        private void ResetRack()
+        {
+            hasDeliveredPC = false;
+            if (onlineIndicatorLight != null) onlineIndicatorLight.SetActive(false);
+        }
+
         public string GetPrompt()
         {
             if (hasDeliveredPC) return "Server Slot Occupied";
@@ -34,11 +50,13 @@ namespace PCLockdown.PCBuilding
             if (pc == null) return;
 
             bool faulty = pc.IsFaulty;
+            PCWorkbench bench = pc.SourceBench;
             Destroy(pc.gameObject);
 
             if (faulty)
             {
                 if (faultSmokeVfx != null) faultSmokeVfx.Play();
+                if (bench != null) bench.RestartBuild();
             }
             else
             {

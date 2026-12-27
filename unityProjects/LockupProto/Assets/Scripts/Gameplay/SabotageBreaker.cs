@@ -15,6 +15,17 @@ namespace PCLockdown.Gameplay
         private void Start()
         {
             UpdateLights();
+            if (GameManager.Instance != null) GameManager.Instance.OnPowerChanged += HandlePowerChanged;
+        }
+
+        private void OnDestroy()
+        {
+            if (GameManager.Instance != null) GameManager.Instance.OnPowerChanged -= HandlePowerChanged;
+        }
+
+        private void HandlePowerChanged(bool online)
+        {
+            UpdateLights();
         }
 
         public string GetPrompt()
@@ -34,7 +45,6 @@ namespace PCLockdown.Gameplay
         {
             if (GameManager.Instance == null) return;
             GameManager.Instance.SetPowerState(!GameManager.Instance.PowerOnline);
-            UpdateLights();
         }
 
         private void UpdateLights()

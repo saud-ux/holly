@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using PCLockdown.PCBuilding;
 
 namespace PCLockdown.Core
 {
@@ -42,6 +43,18 @@ namespace PCLockdown.Core
 
         [SerializeField] private List<GameTaskEntry> tasks = new List<GameTaskEntry>();
 
+        private static readonly PCPartType[] BuildParts =
+        {
+            PCPartType.Case, PCPartType.Motherboard, PCPartType.CPU, PCPartType.Cooler,
+            PCPartType.RAM, PCPartType.SSD, PCPartType.GPU, PCPartType.PSU
+        };
+        private static readonly PCPartType[] Peripherals =
+        {
+            PCPartType.Monitor, PCPartType.Keyboard, PCPartType.Mouse
+        };
+
+        private readonly HashSet<PCPartType> collectedParts = new HashSet<PCPartType>();
+
         public IReadOnlyList<GameTaskEntry> Tasks => tasks;
         public event Action OnTasksChanged;
 
@@ -78,6 +91,7 @@ namespace PCLockdown.Core
 
         public void ResetAllTasks()
         {
+            collectedParts.Clear();
             tasks = new List<GameTaskEntry>
             {
                 new GameTaskEntry { id = TaskId.CollectPCParts,          number = 1,  titleAr = "جمع قطع البي سي الثمانية", roomAr = "المستودع",          descriptionAr = "Case, Motherboard, CPU, RAM, NVMe, GPU, PSU, AIO Cooler", isSabotageable = true },
@@ -93,7 +107,45 @@ namespace PCLockdown.Core
                 new GameTaskEntry { id = TaskId.CheckHelipadSignal,      number = 11, titleAr = "التحقق من إشارة المهبط",   roomAr = "مهبط الهليكوبتر",   descriptionAr = "فحص وتنشيط إشارة الإرسال على المهبط (H)",                 isSabotageable = false },
                 new GameTaskEntry { id = TaskId.CallEmergencyMeeting,    number = 12, titleAr = "ضغط زر الاجتماع",          roomAr = "الطاولة الدائرية",  descriptionAr = "بدء اجتماع طارئ ومناقشة بالمايك والتصويت",                isSabotageable = false }
             };
+
+            // Power starts on, so the breaker only becomes an open task once someone trips it.
+            GameTaskEntry breaker = GetTask(TaskId.RestoreBreaker);
+            breaker.progress = 1f;
+            breaker.isComplete = true;
+
             OnTasksChanged?.Invoke();
+        }
+
+        public static bool IsBuildPart(PCPartType type) => Array.IndexOf(BuildParts, type) >= 0;
+
+        /// <summary>Counts each part type once, so picking the same part up again adds nothing.</summary>
+        public void RegisterCollectedPart(PCPartType type)
+        {
+            if (!collectedParts.Add(type)) return;
+            if (IsBuildPart(type)) SetProgress(TaskId.CollectPCParts, CollectedFraction(BuildParts));
+            else if (Array.IndexOf(Peripherals, type) >= 0) SetProgress(TaskId.CollectSetupPeripherals, CollectedFraction(Peripherals));
+        }
+
+        private float CollectedFraction(PCPartType[] needed)
+        {
+            int have = 0;
+            foreach (var type in needed) if (collectedParts.Contains(type)) have++;
+            return (float)have / needed.Length;
+        }
+
+        /// <summary>Returns the unfinished task that must be done before this one, or null.</summary>
+        public GameTaskEntry GetMissingPrerequisite(TaskId id)
+        {
+            TaskId needed;
+            switch (id)
+            {
+                case TaskId.AssembleSetup:  needed = TaskId.CollectSetupPeripherals; break;
+                case TaskId.InstallDrivers: needed = TaskId.InstallOS; break;
+                case TaskId.UploadFiles:    needed = TaskId.DownloadFiles; break;
+                default: return null;
+            }
+            GameTaskEntry t = GetTask(needed);
+            return t != null && !t.isComplete ? t : null;
         }
 
         public GameTaskEntry GetTask(TaskId id)

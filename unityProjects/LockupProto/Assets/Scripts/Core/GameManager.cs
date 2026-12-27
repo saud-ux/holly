@@ -29,6 +29,9 @@ namespace PCLockdown.Core
         [SerializeField] private float lobbyCountdownSeconds = 45f;
         [SerializeField] private float matchDurationSeconds = 540f; // 9 min for 16 players
         [SerializeField] private bool startInMainMenu = true;
+        [SerializeField] private float meetingDurationSeconds = 60f;
+        [Tooltip("Placeholder players cast random votes so meetings can be tested before online play exists.")]
+        [SerializeField] private bool placeholderBotsVote = true;
 
         [Header("Runtime State")]
         [SerializeField] private GamePhase currentPhase = GamePhase.MainMenu;
@@ -38,7 +41,14 @@ namespace PCLockdown.Core
         [SerializeField] private bool powerOnline = true;
         [SerializeField] private string lastResultMessage = "";
 
+        public const int SkipVote = -1;
+
         private List<PlayerSlotInfo> players = new List<PlayerSlotInfo>();
+        private readonly Dictionary<int, float> botVoteAt = new Dictionary<int, float>();
+        private float meetingTimer;
+        private float meetingCooldown;
+        private float pendingMeetingCooldown;
+        private int skipVotes;
 
         public int MaxPlayers => maxPlayers;
         public int ImpostorCount => impostorCount;
@@ -51,13 +61,21 @@ namespace PCLockdown.Core
         public string LastResultMessage => lastResultMessage;
         public IReadOnlyList<PlayerSlotInfo> Players => players;
 
+        public float MeetingTimer => meetingTimer;
+        public float MeetingCooldown => meetingCooldown;
+
         public PlayerSlotInfo LocalPlayer => players.Count > 0 ? players[0] : null;
+        public bool IsLocalPlayerEjected => LocalPlayer != null && !LocalPlayer.isAlive;
 
         public event Action<int, int> OnProgressChanged;
         public event Action<GamePhase> OnPhaseChanged;
         public event Action<bool> OnPowerChanged;
         public event Action<float> OnTimerTick;
         public event Action OnRosterChanged;
+        /// <summary>Short message for the local player (vote result, faulty PC...).</summary>
+        public event Action<string> OnNotice;
+        /// <summary>Raised when a match starts so world objects return to their starting state.</summary>
+        public static event Action OnMatchReset;
 
         private void Awake()
         {
@@ -84,11 +102,19 @@ namespace PCLockdown.Core
                     lobbyTimer = Mathf.Max(0f, lobbyTimer - Time.deltaTime);
                     OnTimerTick?.Invoke(lobbyTimer);
                 }
+                if (lobbyTimer <= 0f) StartMatch();
+                return;
+            }
+
+            if (currentPhase == GamePhase.Meeting)
+            {
+                TickMeeting();
                 return;
             }
 
             if (currentPhase != GamePhase.Playing) return;
 
+            meetingCooldown = Mathf.Max(0f, meetingCooldown - Time.deltaTime);
             remainingTime -= Time.deltaTime;
             OnTimerTick?.Invoke(Mathf.Max(0f, remainingTime));
 
@@ -126,9 +152,11 @@ namespace PCLockdown.Core
             deliveredPCs = 0;
             remainingTime = matchDurationSeconds;
             powerOnline = true;
+            meetingCooldown = 0f;
             lastResultMessage = "";
             players = PCPanicConfig.BuildDefault16Roster(impostorCount);
             if (TaskManager.Instance != null) TaskManager.Instance.ResetAllTasks();
+            OnMatchReset?.Invoke();
 
             SetPhase(GamePhase.Playing);
             OnProgressChanged?.Invoke(deliveredPCs, targetPCsToDeliver);
@@ -142,13 +170,15 @@ namespace PCLockdown.Core
             if (containsFaultyPart)
             {
                 remainingTime = Mathf.Max(0f, remainingTime - 25f);
-                lastResultMessage = "تم تركيب جهاز مخرب! (-25 ثانية)";
+                lastResultMessage = "الجهاز فيه قطعة مخرّبة! (-25 ثانية) رجعت القطع لأماكنها.";
+                OnNotice?.Invoke(lastResultMessage);
                 return;
             }
             deliveredPCs++;
             OnProgressChanged?.Invoke(deliveredPCs, targetPCsToDeliver);
             TaskManager.Instance?.CompleteTask(TaskId.BuildPC);
-            if (deliveredPCs >= targetPCsToDeliver)
+            // Completing the task above may already have ended the match
+            if (currentPhase == GamePhase.Playing && deliveredPCs >= targetPCsToDeliver)
             {
                 CheckWinConditions();
             }
@@ -172,46 +202,100 @@ namespace PCLockdown.Core
                 TaskManager.Instance?.CompleteTask(TaskId.RestoreBreaker);
         }
 
-        public void TriggerEmergencyMeeting()
+        /// <summary>Starts a meeting unless the button is still cooling down. The cooldown runs after the meeting ends.</summary>
+        public bool TriggerEmergencyMeeting(float cooldownSeconds = 30f)
         {
-            if (currentPhase != GamePhase.Playing) return;
+            if (currentPhase != GamePhase.Playing || meetingCooldown > 0f) return false;
+            pendingMeetingCooldown = cooldownSeconds;
             TaskManager.Instance?.CompleteTask(TaskId.CallEmergencyMeeting);
+            // Completing a task can end the match
+            if (currentPhase != GamePhase.Playing) return false;
+
+            skipVotes = 0;
+            meetingTimer = meetingDurationSeconds;
+            botVoteAt.Clear();
             foreach (var p in players)
             {
                 p.votesReceived = 0;
                 p.hasVoted = false;
+                if (placeholderBotsVote && p.isBotPlaceholder && p.isAlive)
+                    botVoteAt[p.slotIndex] = meetingDurationSeconds - UnityEngine.Random.Range(3f, 15f);
             }
             SetPhase(GamePhase.Meeting);
             OnRosterChanged?.Invoke();
+            return true;
         }
 
-        public string CastVoteAndResolve(int targetSlotIndex)
+        /// <summary>
+        /// Records one vote (targetSlot = SkipVote to skip). The meeting resolves when every living
+        /// player has voted or the timer runs out.
+        /// </summary>
+        public bool CastVote(int voterSlot, int targetSlot)
         {
-            if (currentPhase != GamePhase.Meeting) return "";
-            if (targetSlotIndex >= 0 && targetSlotIndex < players.Count && players[targetSlotIndex].isAlive)
+            if (currentPhase != GamePhase.Meeting) return false;
+            if (!IsAliveSlot(voterSlot) || players[voterSlot].hasVoted) return false;
+            if (targetSlot != SkipVote && !IsAliveSlot(targetSlot)) return false;
+
+            players[voterSlot].hasVoted = true;
+            if (targetSlot == SkipVote) skipVotes++;
+            else players[targetSlot].votesReceived++;
+            OnRosterChanged?.Invoke();
+
+            if (players.TrueForAll(p => !p.isAlive || p.hasVoted)) ResolveMeeting();
+            return true;
+        }
+
+        private bool IsAliveSlot(int slot)
+        {
+            return slot >= 0 && slot < players.Count && players[slot].isAlive;
+        }
+
+        private void TickMeeting()
+        {
+            meetingTimer = Mathf.Max(0f, meetingTimer - Time.deltaTime);
+
+            foreach (var p in players)
             {
-                PlayerSlotInfo target = players[targetSlotIndex];
+                if (p.hasVoted || !botVoteAt.TryGetValue(p.slotIndex, out float voteAt) || meetingTimer > voteAt) continue;
+                List<PlayerSlotInfo> options = players.FindAll(o => o.isAlive && o.slotIndex != p.slotIndex);
+                int pick = UnityEngine.Random.Range(-1, options.Count);
+                CastVote(p.slotIndex, pick < 0 ? SkipVote : options[pick].slotIndex);
+                if (currentPhase != GamePhase.Meeting) return;
+            }
+
+            if (meetingTimer <= 0f) ResolveMeeting();
+        }
+
+        /// <summary>Ejects the player with the most votes. A tie, or a skip count that matches it, ejects nobody.</summary>
+        private void ResolveMeeting()
+        {
+            PlayerSlotInfo target = null;
+            int best = skipVotes;
+            foreach (var p in players)
+            {
+                if (!p.isAlive) continue;
+                if (p.votesReceived > best) { best = p.votesReceived; target = p; }
+                else if (p.votesReceived == best) target = null;
+            }
+
+            if (target != null)
+            {
                 target.isAlive = false;
                 string roleAr = target.role == PlayerRole.Impostor ? "مُخرِّب (Impostor)!" : "تقني بريء.";
                 lastResultMessage = $"تم التصويت على طرد {target.displayName} ({target.colorNameAr}) — كان {roleAr}";
             }
             else
             {
-                lastResultMessage = "تم تخطي التصويت — لم يُطرد أحد.";
+                lastResultMessage = "تعادل أو تخطي — لم يُطرد أحد.";
             }
 
+            meetingCooldown = pendingMeetingCooldown;
             OnRosterChanged?.Invoke();
+            OnNotice?.Invoke(lastResultMessage);
             if (!CheckWinConditions())
             {
                 SetPhase(GamePhase.Playing);
             }
-            return lastResultMessage;
-        }
-
-        public void ResumeFromMeeting()
-        {
-            if (currentPhase != GamePhase.Meeting) return;
-            SetPhase(GamePhase.Playing);
         }
 
         private bool CheckWinConditions()

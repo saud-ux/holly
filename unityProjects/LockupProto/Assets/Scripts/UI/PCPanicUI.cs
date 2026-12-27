@@ -74,7 +74,10 @@ namespace PCLockdown.UI
         {
             TaskStation.OnTimedTaskRequested -= HandleTimedTask;
             if (GameManager.Instance != null)
+            {
                 GameManager.Instance.OnPhaseChanged -= HandlePhaseChanged;
+                GameManager.Instance.OnNotice -= ShowToast;
+            }
         }
 
         private void Start()
@@ -89,6 +92,8 @@ namespace PCLockdown.UI
             {
                 GameManager.Instance.OnPhaseChanged -= HandlePhaseChanged;
                 GameManager.Instance.OnPhaseChanged += HandlePhaseChanged;
+                GameManager.Instance.OnNotice -= ShowToast;
+                GameManager.Instance.OnNotice += ShowToast;
             }
         }
 
@@ -316,12 +321,18 @@ namespace PCLockdown.UI
             // Bottom quick buttons
             if (GUI.Button(new Rect(14, Screen.height - 52, 118, 36), showCameraOverlay ? "CLOSE CAM" : "CAMERAS"))
                 showCameraOverlay = !showCameraOverlay;
-            if (GUI.Button(new Rect(140, Screen.height - 52, 130, 36), "MEETING BTN"))
-                gm.TriggerEmergencyMeeting();
-            if (GUI.Button(new Rect(278, Screen.height - 52, 108, 36), "SETTINGS"))
+            if (GUI.Button(new Rect(140, Screen.height - 52, 108, 36), "SETTINGS"))
                 activeSub = SubPanel.Settings;
-            if (GUI.Button(new Rect(394, Screen.height - 52, 126, 36), "ADMIN / BANS"))
+            if (GUI.Button(new Rect(256, Screen.height - 52, 126, 36), "ADMIN / BANS"))
                 activeSub = SubPanel.AdminBans;
+
+            if (gm.IsLocalPlayerEjected)
+            {
+                Rect er = new Rect(Screen.width * 0.5f - 210, Screen.height - 116, 420, 44);
+                GUI.Box(er, "أنت خارج الجولة — مشاهدة فقط", promptStyle);
+                if (GUI.Button(new Rect(390, Screen.height - 52, 140, 36), "LEAVE TO LOBBY"))
+                    gm.EnterLobby();
+            }
 
             // Context interaction prompt (e.g., "INSTALL GPU [E]" matching PDF Page 6)
             if (localInteractor != null && !string.IsNullOrEmpty(localInteractor.CurrentPrompt))
@@ -375,6 +386,19 @@ namespace PCLockdown.UI
             GUI.Label(new Rect(r.x + 24, r.y + 14, 600, 34), "EMERGENCY MEETING & VOTING (16 PLAYERS)", headerStyle);
             GUI.Label(new Rect(r.x + 24, r.y + 44, 600, 22), "اختاري مشتبهاً للتصويت وطرده أو تخطي التصويت — المايك مفتوح للجميع أثناء الاجتماع.", bodyStyle);
 
+            int aliveVoters = 0;
+            int votesIn = 0;
+            foreach (var p in gm.Players)
+            {
+                if (!p.isAlive) continue;
+                aliveVoters++;
+                if (p.hasVoted) votesIn++;
+            }
+            GUI.Label(new Rect(r.x + 640, r.y + 14, 260, 34), $"{Mathf.CeilToInt(gm.MeetingTimer)}s   |   {votesIn}/{aliveVoters} voted", headerStyle);
+
+            PlayerSlotInfo me = gm.LocalPlayer;
+            bool canVote = me != null && me.isAlive && !me.hasVoted;
+
             // 16 player voting grid (4 columns x 4 rows)
             for (int i = 0; i < gm.Players.Count && i < 16; i++)
             {
@@ -387,15 +411,17 @@ namespace PCLockdown.UI
                 GUI.color = p.isAlive ? p.outfitColor : Color.gray;
                 GUI.Box(new Rect(px, py, 208, 58), "");
                 GUI.color = Color.white;
-                GUI.Label(new Rect(px + 8, py + 4, 192, 22), $"{p.displayName} ({p.colorNameAr})", bodyStyle);
+                GUI.Label(new Rect(px + 8, py + 4, 192, 22), $"{(p.isAlive && p.hasVoted ? "✓ " : "")}{p.displayName} ({p.colorNameAr})", bodyStyle);
 
                 if (p.isAlive)
                 {
+                    GUI.enabled = canVote;
                     if (GUI.Button(new Rect(px + 8, py + 28, 192, 24), "VOTE"))
                     {
-                        string res = gm.CastVoteAndResolve(i);
-                        ShowToast(res);
+                        canVote = false;
+                        gm.CastVote(me.slotIndex, p.slotIndex);
                     }
+                    GUI.enabled = true;
                 }
                 else
                 {
@@ -421,13 +447,12 @@ namespace PCLockdown.UI
                 chatInput = "";
             }
 
+            GUI.enabled = canVote;
             if (GUI.Button(new Rect(r.x + 670, cy + 16, 222, 48), "SKIP VOTE", btnStyle))
-            {
-                string res = gm.CastVoteAndResolve(-1);
-                ShowToast(res);
-            }
-            if (GUI.Button(new Rect(r.x + 670, cy + 78, 222, 42), "RESUME GAME"))
-                gm.ResumeFromMeeting();
+                gm.CastVote(me.slotIndex, GameManager.SkipVote);
+            GUI.enabled = true;
+            if (!canVote)
+                GUI.Label(new Rect(r.x + 670, cy + 78, 222, 42), me != null && me.isAlive ? "تم تسجيل صوتك، بانتظار الباقين" : "أنت خارج الجولة", bodyStyle);
         }
 
         private void DrawEndScreen(bool techWon)

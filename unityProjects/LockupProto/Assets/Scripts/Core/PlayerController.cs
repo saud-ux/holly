@@ -80,6 +80,12 @@ namespace PCLockdown.Core
 
             float h = Input.GetAxisRaw("Horizontal");
             float v = Input.GetAxisRaw("Vertical");
+            if (GameManager.Instance != null && GameManager.Instance.CurrentPhase == GamePhase.Playing && GameManager.Instance.IsLocalPlayerEjected)
+            {
+                // Ejected players can look around but not walk
+                h = 0f;
+                v = 0f;
+            }
             Vector3 moveDir;
             if (isFirstPerson)
             {

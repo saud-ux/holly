@@ -13,6 +13,7 @@ namespace PCLockdown.Core
         [SerializeField] private LayerMask interactLayer = ~0;
         [SerializeField] private KeyCode interactKey = KeyCode.E;
         [SerializeField] private KeyCode dropKey = KeyCode.Q;
+        [SerializeField] private KeyCode sabotagePartKey = KeyCode.F;
         [SerializeField] private Transform handAttachPoint;
 
         [Header("Role Flag")]
@@ -20,16 +21,67 @@ namespace PCLockdown.Core
 
         private PCBuilding.PCPartItem heldItem;
         private IInteractable closestInteractable;
+        private string blockedReason = "";
 
         public PCBuilding.PCPartItem HeldItem => heldItem;
         public bool IsHoldingItem => heldItem != null;
         public bool IsSaboteur => isSaboteur || (GameManager.Instance?.LocalPlayer != null && GameManager.Instance.LocalPlayer.role == PlayerRole.Impostor);
         public Transform HandAttachPoint => handAttachPoint != null ? handAttachPoint : transform;
-        public string CurrentPrompt => closestInteractable != null ? closestInteractable.GetPrompt() : "";
+        public string CurrentPrompt
+        {
+            get
+            {
+                string prompt = closestInteractable != null ? closestInteractable.GetPrompt() : blockedReason;
+                string sabotage = SabotagePrompt;
+                if (sabotage.Length == 0) return prompt;
+                return string.IsNullOrEmpty(prompt) ? sabotage : $"{prompt}   |   {sabotage}";
+            }
+        }
+
+        private bool CanSabotageHeldPart => IsSaboteur && heldItem != null && TaskManager.IsBuildPart(heldItem.PartType);
+
+        private string SabotagePrompt
+        {
+            get
+            {
+                if (!CanSabotageHeldPart) return "";
+                return heldItem.IsFaulty ? "القطعة مخرّبة" : $"[{sabotagePartKey}] خرّب القطعة";
+            }
+        }
+
+        private void Awake()
+        {
+            GameManager.OnMatchReset += ForgetHeldItem;
+        }
+
+        private void OnDestroy()
+        {
+            GameManager.OnMatchReset -= ForgetHeldItem;
+        }
+
+        // The part puts itself back; only the hand has to be emptied.
+        private void ForgetHeldItem()
+        {
+            heldItem = null;
+        }
 
         private void Update()
         {
+            GameManager gm = GameManager.Instance;
+            if (gm != null && (gm.CurrentPhase != GamePhase.Playing || gm.IsLocalPlayerEjected))
+            {
+                closestInteractable = null;
+                blockedReason = "";
+                if (gm.IsLocalPlayerEjected) DropHeldItem();
+                return;
+            }
+
             closestInteractable = FindClosest();
+
+            if (Input.GetKeyDown(sabotagePartKey) && CanSabotageHeldPart)
+            {
+                heldItem.SetFaulty(true);
+            }
 
             if (Input.GetKeyDown(interactKey))
             {
@@ -47,13 +99,24 @@ namespace PCLockdown.Core
             Collider[] hits = Physics.OverlapSphere(transform.position + Vector3.up * 0.9f, interactRange, interactLayer);
             IInteractable closest = null;
             float bestDist = float.MaxValue;
+            float bestBlockedDist = float.MaxValue;
+            blockedReason = "";
 
             foreach (Collider hit in hits)
             {
                 IInteractable interactable = hit.GetComponentInParent<IInteractable>();
-                if (interactable == null || !interactable.CanInteract(this)) continue;
+                if (interactable == null) continue;
 
                 float dist = Vector3.Distance(transform.position, hit.transform.position);
+                if (!interactable.CanInteract(this))
+                {
+                    if (dist < bestBlockedDist && interactable is Gameplay.TaskStation station)
+                    {
+                        bestBlockedDist = dist;
+                        blockedReason = station.GetPrompt();
+                    }
+                    continue;
+                }
                 if (dist < bestDist)
                 {
                     bestDist = dist;
@@ -73,16 +136,7 @@ namespace PCLockdown.Core
             if (heldItem != null || item == null) return false;
             heldItem = item;
             item.OnPickedUp(HandAttachPoint);
-            if (item.PartType == PCBuilding.PCPartType.Monitor ||
-                item.PartType == PCBuilding.PCPartType.Keyboard ||
-                item.PartType == PCBuilding.PCPartType.Mouse)
-            {
-                TaskManager.Instance?.CompleteTask(TaskId.CollectSetupPeripherals);
-            }
-            else if (item.PartType != PCBuilding.PCPartType.CompletedPC)
-            {
-                TaskManager.Instance?.SetProgress(TaskId.CollectPCParts, Mathf.Min(1f, (TaskManager.Instance.GetTask(TaskId.CollectPCParts)?.progress ?? 0f) + 0.125f));
-            }
+            TaskManager.Instance?.RegisterCollectedPart(item.PartType);
             return true;
         }
 

@@ -20,7 +20,38 @@ namespace PCLockdown.PCBuilding
         [Header("Optional Visuals")]
         [SerializeField] private GameObject completionLight;
 
+        [Tooltip("Where the finished PC appears when no output spawn point is assigned (local to the bench).")]
+        [SerializeField] private Vector3 defaultOutputOffset = new Vector3(0f, 0.92f, 0f);
+
         private bool isCompleted = false;
+
+        private void Awake()
+        {
+            GameManager.OnMatchReset += ClearBench;
+        }
+
+        private void OnDestroy()
+        {
+            GameManager.OnMatchReset -= ClearBench;
+        }
+
+        /// <summary>Empties the slots so the bench can be used again.</summary>
+        private void ClearBench()
+        {
+            foreach (var slot in orderedSlots) slot.RemovePart();
+            isCompleted = false;
+            if (completionLight != null) completionLight.SetActive(false);
+        }
+
+        /// <summary>A faulty PC was rejected: its parts go back, repaired, and must be assembled again.</summary>
+        public void RestartBuild()
+        {
+            foreach (var slot in orderedSlots)
+            {
+                if (slot.IsFilled) slot.InstalledPart.ResetToStart();
+            }
+            ClearBench();
+        }
 
         public AssemblySlot GetNextEmptySlot()
         {
@@ -104,14 +135,35 @@ namespace PCLockdown.PCBuilding
 
             if (completionLight != null) completionLight.SetActive(true);
 
-            if (completedPCPrefab != null && outputSpawnPoint != null)
-            {
-                GameObject pcObj = Instantiate(completedPCPrefab, outputSpawnPoint.position, outputSpawnPoint.rotation);
-                PCPartItem pcItem = pcObj.GetComponent<PCPartItem>();
-                if (pcItem != null) pcItem.SetFaulty(hasFaultyPart);
-            }
+            SpawnCompletedPC(hasFaultyPart);
 
             Debug.Log($"[PCWorkbench] Build complete! Faulty part inside: {hasFaultyPart}");
+        }
+
+        private void SpawnCompletedPC(bool faulty)
+        {
+            Vector3 pos = outputSpawnPoint != null ? outputSpawnPoint.position : transform.TransformPoint(defaultOutputOffset);
+            Quaternion rot = outputSpawnPoint != null ? outputSpawnPoint.rotation : transform.rotation;
+
+            // Without a dedicated prefab, the installed case stands in for the finished PC.
+            GameObject source = completedPCPrefab;
+            Vector3 scale = source != null ? source.transform.localScale : Vector3.one;
+            if (source == null)
+            {
+                AssemblySlot caseSlot = orderedSlots.Find(s => s.RequiredType == PCPartType.Case) ?? orderedSlots[0];
+                source = caseSlot.InstalledPart.gameObject;
+                scale = source.transform.lossyScale;
+            }
+
+            GameObject pcObj = Instantiate(source, pos, rot);
+            pcObj.name = "CompletedPC";
+            pcObj.transform.localScale = scale;
+            PCPartItem pcItem = pcObj.GetComponent<PCPartItem>();
+            if (pcItem == null) pcItem = pcObj.AddComponent<PCPartItem>();
+            pcItem.MakeCompletedPC(this, faulty);
+
+            // The loose parts are now inside the finished PC
+            foreach (var slot in orderedSlots) slot.InstalledPart.gameObject.SetActive(false);
         }
     }
 }
