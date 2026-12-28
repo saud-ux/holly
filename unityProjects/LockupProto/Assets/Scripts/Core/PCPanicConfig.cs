@@ -24,6 +24,8 @@ namespace PCLockdown.Core
         public bool isBotPlaceholder = false;
         public int votesReceived = 0;
         public bool hasVoted = false;
+        /// <summary>Which device the player is on. Only set in an online room.</summary>
+        public ulong clientId;
     }
 
     /// <summary>
@@ -69,7 +71,8 @@ namespace PCLockdown.Core
             List<PlayerSlotInfo> list = new List<PlayerSlotInfo>(members.Count);
             for (int i = 0; i < members.Count; i++)
             {
-                int character = members[i].character >= 0 ? members[i].character : i;
+                OnlinePlayer avatar = members[i].avatar;
+                int character = avatar != null && avatar.Character >= 0 ? avatar.Character : i;
                 var c = CrewPalette16[character];
                 list.Add(new PlayerSlotInfo
                 {
@@ -78,7 +81,8 @@ namespace PCLockdown.Core
                     colorNameAr = c.nameAr,
                     outfitColor = c.color,
                     role = PlayerRole.Technician,
-                    isLocalPlayer = members[i].isLocal
+                    isLocalPlayer = members[i].isLocal,
+                    clientId = avatar != null ? avatar.OwnerClientId : ulong.MaxValue
                 });
             }
             return list;
@@ -104,17 +108,33 @@ namespace PCLockdown.Core
                 });
             }
 
-            // Pick unique impostor slots randomly
-            List<int> indices = new List<int>();
-            for (int i = 0; i < MaxPlayers; i++) indices.Add(i);
-            for (int n = 0; n < clamped; n++)
-            {
-                int pickIdx = UnityEngine.Random.Range(0, indices.Count);
-                int slot = indices[pickIdx];
-                indices.RemoveAt(pickIdx);
-                list[slot].role = PlayerRole.Impostor;
-            }
+            DealRoles(list, clamped);
             return list;
+        }
+
+        /// <summary>Makes some of the players impostors at random and the rest technicians.</summary>
+        public static void DealRoles(List<PlayerSlotInfo> players, int impostorCount)
+        {
+            List<PlayerSlotInfo> remaining = new List<PlayerSlotInfo>(players);
+            foreach (PlayerSlotInfo player in players) player.role = PlayerRole.Technician;
+            for (int n = 0; n < impostorCount && remaining.Count > 0; n++)
+            {
+                int pick = UnityEngine.Random.Range(0, remaining.Count);
+                remaining[pick].role = PlayerRole.Impostor;
+                remaining.RemoveAt(pick);
+            }
+        }
+
+        /// <summary>Impostors must be fewer than technicians, except that two players still get one to try the game.</summary>
+        public static int LimitImpostors(int wanted, int playerCount)
+        {
+            return Mathf.Clamp(wanted, 1, Mathf.Max(1, (playerCount - 1) / 2));
+        }
+
+        /// <summary>Spreads the players of an online match out so they don't start inside each other.</summary>
+        public static Vector3 MatchSpawnOffset(int slot)
+        {
+            return new Vector3((slot % 4 - 1.5f) * 1.1f, 0f, -(slot / 4) * 1.1f);
         }
     }
 }

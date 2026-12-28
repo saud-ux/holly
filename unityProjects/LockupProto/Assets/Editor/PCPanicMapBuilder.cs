@@ -421,7 +421,9 @@ namespace PCLockdown.EditorTools
             // Core Game Systems
             GameObject sys = new GameObject("05_Systems");
             sys.transform.SetParent(root.transform);
-            sys.AddComponent<GameManager>();
+            SerializedObject manager = new SerializedObject(sys.AddComponent<GameManager>());
+            manager.FindProperty("matchSyncPrefab").objectReferenceValue = AssetDatabase.LoadAssetAtPath<MatchSync>("Assets/Prefabs/MatchSync.prefab");
+            manager.ApplyModifiedPropertiesWithoutUndo();
             sys.AddComponent<TaskManager>();
             sys.AddComponent<ProximityVoiceManager>();
             sys.AddComponent<CharacterSpawnManager>();
@@ -485,7 +487,9 @@ namespace PCLockdown.EditorTools
             var g = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             g.name = n; g.transform.SetParent(p); g.transform.position = pos; g.transform.localScale = scale;
             g.GetComponent<Renderer>().sharedMaterial = mat;
-            if (!col) Object.DestroyImmediate(g.GetComponent<Collider>());
+            // The default capsule bulges far above and below a flat cylinder
+            Object.DestroyImmediate(g.GetComponent<Collider>());
+            if (col) g.AddComponent<MeshCollider>();
             return g;
         }
 

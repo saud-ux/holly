@@ -31,6 +31,8 @@ namespace PCLockdown.Core
         [SerializeField] private float matchDurationSeconds = 540f; // 9 min for 16 players
         [SerializeField] private bool startInMainMenu = true;
         [SerializeField] private float meetingDurationSeconds = 60f;
+        [Tooltip("Shares an online match between the devices. The host creates it with the room.")]
+        [SerializeField] private MatchSync matchSyncPrefab;
         [Tooltip("Placeholder players cast random votes so meetings can be tested before online play exists.")]
         [SerializeField] private bool placeholderBotsVote = true;
 
@@ -62,8 +64,13 @@ namespace PCLockdown.Core
         public string LastResultMessage => lastResultMessage;
         public IReadOnlyList<PlayerSlotInfo> Players => players;
 
-        /// <summary>True while the lobby belongs to an online room.</summary>
+        public const int MinOnlinePlayers = 2;
+
+        /// <summary>True while playing in an online room.</summary>
         public bool IsOnline { get; private set; }
+        /// <summary>True on the device that decides the match: always offline, only the host online.</summary>
+        public bool IsAuthority => !IsOnline || RoomService.Instance.IsHost;
+        public MatchWorld World { get; private set; }
 
         public float MeetingTimer => meetingTimer;
         public float MeetingCooldown => meetingCooldown;
@@ -87,6 +94,7 @@ namespace PCLockdown.Core
             Instance = this;
             impostorCount = Mathf.Clamp(PCPanicConfig.HostImpostorCount, 1, 3);
             players = PCPanicConfig.BuildDefault16Roster(impostorCount);
+            World = new MatchWorld();
         }
 
         private void Start()
@@ -130,7 +138,7 @@ namespace PCLockdown.Core
                 return;
             }
 
-            if (currentPhase != GamePhase.Playing) return;
+            if (currentPhase != GamePhase.Playing || !IsAuthority) return;
 
             meetingCooldown = Mathf.Max(0f, meetingCooldown - Time.deltaTime);
             remainingTime -= Time.deltaTime;
@@ -168,13 +176,31 @@ namespace PCLockdown.Core
         private void EnterOnlineLobby()
         {
             IsOnline = true;
+            ResetWorld();
+            if (IsAuthority) Instantiate(matchSyncPrefab).NetworkObject.Spawn();
+            ShowOnlineLobby();
+        }
+
+        private void ShowOnlineLobby()
+        {
+            currentPhase = GamePhase.Lobby;
             RefreshOnlineRoster();
             SetPhase(GamePhase.Lobby);
+        }
+
+        /// <summary>Host only: brings everyone back to the lobby after a match.</summary>
+        public void ReturnToOnlineLobby()
+        {
+            if (!IsOnline || !IsAuthority) return;
+            ResetWorld();
+            ShowOnlineLobby();
+            RoomService.Instance.SetLocked(false);
         }
 
         private void LeaveOnlineLobby(string message)
         {
             IsOnline = false;
+            ResetWorld();
             players = PCPanicConfig.BuildDefault16Roster(impostorCount);
             SetPhase(GamePhase.MainMenu);
             OnRosterChanged?.Invoke();
@@ -183,28 +209,83 @@ namespace PCLockdown.Core
 
         private void RefreshOnlineRoster()
         {
-            if (!IsOnline) return;
+            // A running match keeps the players it started with
+            if (!IsOnline || currentPhase != GamePhase.Lobby) return;
             players = PCPanicConfig.BuildOnlineRoster(RoomService.Instance.Members);
             OnRosterChanged?.Invoke();
         }
 
-        public void StartMatch()
+        /// <summary>Host only: a player's device left the room during the match.</summary>
+        public void RemoveOnlinePlayer(int slot)
         {
-            // Matches are not shared between devices yet, so an online room stays in its lobby
-            if (IsOnline) return;
+            if (currentPhase != GamePhase.Playing || !players[slot].isAlive) return;
+            players[slot].isAlive = false;
+            OnRosterChanged?.Invoke();
+            OnNotice?.Invoke($"{players[slot].displayName} طلع من المباراة.");
+            CheckWinConditions();
+        }
 
+        /// <summary>Shows a match decided by the host on another player's device.</summary>
+        public void ShowOnlineMatch(MatchStatus status, float secondsLeft, string result)
+        {
+            impostorCount = status.impostorCount;
+            deliveredPCs = status.deliveredPCs;
+            remainingTime = secondsLeft;
+            lastResultMessage = result;
+            if (powerOnline != status.powerOnline)
+            {
+                powerOnline = status.powerOnline;
+                OnPowerChanged?.Invoke(powerOnline);
+            }
+            if (currentPhase == status.phase) return;
+            if (status.phase == GamePhase.Lobby) ShowOnlineLobby();
+            else SetPhase(status.phase);
+        }
+
+        public void ShowOnlineRoster(List<PlayerSlotInfo> roster)
+        {
+            players = roster;
+            OnRosterChanged?.Invoke();
+        }
+
+        public void ShowNotice(string message)
+        {
+            OnNotice?.Invoke(message);
+        }
+
+        /// <summary>Puts tasks, parts, benches, racks and the power back to how a match starts.</summary>
+        public void ResetWorld()
+        {
             deliveredPCs = 0;
             remainingTime = matchDurationSeconds;
             powerOnline = true;
             meetingCooldown = 0f;
             lastResultMessage = "";
-            players = PCPanicConfig.BuildDefault16Roster(impostorCount);
             if (TaskManager.Instance != null) TaskManager.Instance.ResetAllTasks();
             OnMatchReset?.Invoke();
+            OnPowerChanged?.Invoke(powerOnline);
+        }
 
+        public void StartMatch()
+        {
+            if (IsOnline)
+            {
+                if (!IsAuthority || currentPhase != GamePhase.Lobby) return;
+                RefreshOnlineRoster();
+                // Someone may still be connecting
+                if (players.Count < MinOnlinePlayers || players.Exists(p => p.clientId == ulong.MaxValue)) return;
+                PCPanicConfig.DealRoles(players, PCPanicConfig.LimitImpostors(impostorCount, players.Count));
+                RoomService.Instance.SetLocked(true);
+            }
+            else
+            {
+                players = PCPanicConfig.BuildDefault16Roster(impostorCount);
+            }
+
+            ResetWorld();
+            if (IsOnline) MatchSync.Instance.BeginMatch();
             SetPhase(GamePhase.Playing);
             OnProgressChanged?.Invoke(deliveredPCs, targetPCsToDeliver);
-            OnPowerChanged?.Invoke(powerOnline);
             OnRosterChanged?.Invoke();
         }
 
@@ -220,12 +301,8 @@ namespace PCLockdown.Core
             }
             deliveredPCs++;
             OnProgressChanged?.Invoke(deliveredPCs, targetPCsToDeliver);
+            // Ends the match by itself when it was the last task
             TaskManager.Instance?.CompleteTask(TaskId.BuildPC);
-            // Completing the task above may already have ended the match
-            if (currentPhase == GamePhase.Playing && deliveredPCs >= targetPCsToDeliver)
-            {
-                CheckWinConditions();
-            }
         }
 
         public void TriggerTechWinByTasks()
@@ -355,7 +432,7 @@ namespace PCLockdown.Core
 
             if (aliveImp == 0)
             {
-                lastResultMessage = "تم كشف وطرد جميع المخربين! فاز التقنيون.";
+                lastResultMessage = "ما بقى أي مخرّب! فاز التقنيون.";
                 SetPhase(GamePhase.TechWin);
                 return true;
             }

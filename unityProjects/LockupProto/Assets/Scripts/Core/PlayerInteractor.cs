@@ -1,4 +1,5 @@
 using UnityEngine;
+using PCLockdown.Online;
 
 namespace PCLockdown.Core
 {
@@ -22,10 +23,24 @@ namespace PCLockdown.Core
         private PCBuilding.PCPartItem heldItem;
         private IInteractable closestInteractable;
         private string blockedReason = "";
+        // On the host, an interactor without a keyboard stands in for each player on another device
+        private int remoteSlot = -1;
 
         public PCBuilding.PCPartItem HeldItem => heldItem;
         public bool IsHoldingItem => heldItem != null;
-        public bool IsSaboteur => isSaboteur || (GameManager.Instance?.LocalPlayer != null && GameManager.Instance.LocalPlayer.role == PlayerRole.Impostor);
+        public float InteractRange => interactRange;
+        public bool IsSaboteur => isSaboteur || (Player != null && Player.role == PlayerRole.Impostor);
+        /// <summary>The player this interactor acts for.</summary>
+        public PlayerSlotInfo Player
+        {
+            get
+            {
+                GameManager gm = GameManager.Instance;
+                if (gm == null) return null;
+                if (remoteSlot < 0) return gm.LocalPlayer;
+                return remoteSlot < gm.Players.Count ? gm.Players[remoteSlot] : null;
+            }
+        }
         public Transform HandAttachPoint => handAttachPoint != null ? handAttachPoint : transform;
         public string CurrentPrompt
         {
@@ -59,6 +74,12 @@ namespace PCLockdown.Core
             GameManager.OnMatchReset -= ForgetHeldItem;
         }
 
+        public void ActForRemotePlayer(int slot, Transform hand)
+        {
+            remoteSlot = slot;
+            handAttachPoint = hand;
+        }
+
         // The part puts itself back; only the hand has to be emptied.
         private void ForgetHeldItem()
         {
@@ -67,6 +88,7 @@ namespace PCLockdown.Core
 
         private void Update()
         {
+            if (remoteSlot >= 0) return;
             GameManager gm = GameManager.Instance;
             if (gm != null && (gm.CurrentPhase != GamePhase.Playing || gm.IsLocalPlayerEjected))
             {
@@ -78,20 +100,37 @@ namespace PCLockdown.Core
 
             closestInteractable = FindClosest();
 
+            // Online, only the host changes the match. Everyone else asks.
+            MatchSync host = gm != null && !gm.IsAuthority ? MatchSync.Instance : null;
+
             if (Input.GetKeyDown(sabotagePartKey) && CanSabotageHeldPart)
             {
-                heldItem.SetFaulty(true);
+                if (host != null) host.RequestSabotageHeldPart();
+                else SabotageHeldPart();
             }
 
-            if (Input.GetKeyDown(interactKey))
+            if (Input.GetKeyDown(interactKey) && closestInteractable != null)
             {
-                closestInteractable?.Interact(this);
+                if (host != null) host.RequestInteract(closestInteractable);
+                else closestInteractable.Interact(this);
             }
 
             if (Input.GetKeyDown(dropKey) && heldItem != null)
             {
-                DropHeldItem();
+                if (host != null) host.RequestDropHeldItem();
+                else DropHeldItem();
             }
+        }
+
+        public void SabotageHeldPart()
+        {
+            if (CanSabotageHeldPart) heldItem.SetFaulty(true);
+        }
+
+        /// <summary>Shows a part the host has put in this player's hand.</summary>
+        public void ShowHeldItem(PCBuilding.PCPartItem item)
+        {
+            heldItem = item;
         }
 
         private IInteractable FindClosest()

@@ -6,6 +6,7 @@ using Unity.Netcode.Components;
 using Unity.Services.Authentication;
 using UnityEngine;
 using PCLockdown.Core;
+using PCLockdown.PCBuilding;
 
 namespace PCLockdown.Online
 {
@@ -25,6 +26,10 @@ namespace PCLockdown.Online
         private readonly NetworkVariable<FixedString64Bytes> playerId = new NetworkVariable<FixedString64Bytes>(
             default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
 
+        // Netcode sends this to the owner's device and to nobody else
+        private readonly NetworkVariable<PlayerSecret> secret = new NetworkVariable<PlayerSecret>(
+            default, NetworkVariableReadPermission.Owner);
+
         private NetworkTransform networkTransform;
 
         public static IReadOnlyList<OnlinePlayer> Spawned => spawned;
@@ -35,6 +40,14 @@ namespace PCLockdown.Online
         public int Character => character.Value;
         /// <summary>The player's id in the room, matching RoomMember.id.</summary>
         public string PlayerId => playerId.Value.ToString();
+        /// <summary>Only filled in for this device's own player.</summary>
+        public PlayerSecret Secret => secret.Value;
+        /// <summary>Where the others see what this player holds.</summary>
+        public Transform Hand { get; private set; }
+        /// <summary>Host only: does things in the match for this player.</summary>
+        public PlayerInteractor Interactor { get; private set; }
+        /// <summary>This device's own player.</summary>
+        public static OnlinePlayer Local => spawned.Find(p => p.IsOwner);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
@@ -43,16 +56,26 @@ namespace PCLockdown.Online
             OnPlayersChanged = null;
         }
 
-        /// <summary>Returns the character of a room member, or -1 while it is unknown.</summary>
-        public static int FindCharacter(string memberId)
-        {
-            OnlinePlayer player = spawned.Find(p => p.PlayerId == memberId);
-            return player != null ? player.Character : -1;
-        }
+        public static OnlinePlayer FindMember(string memberId) => spawned.Find(p => p.PlayerId == memberId);
+        public static OnlinePlayer FindClient(ulong clientId) => spawned.Find(p => p.OwnerClientId == clientId);
 
         private void Awake()
         {
             networkTransform = GetComponent<NetworkTransform>();
+            Hand = new GameObject("Hand").transform;
+            Hand.SetParent(transform, false);
+            Hand.localPosition = new Vector3(0f, 1f, 0.45f);
+        }
+
+        /// <summary>Host only: gives the player their slot for the match that is starting.</summary>
+        public void UseSlot(int slot)
+        {
+            if (!IsOwner) Interactor.ActForRemotePlayer(slot, Hand);
+        }
+
+        public void TellSecret(PlayerSecret value)
+        {
+            secret.Value = value;
         }
 
         public override void OnNetworkSpawn()
@@ -61,7 +84,13 @@ namespace PCLockdown.Online
             character.OnValueChanged += HandleCharacterChanged;
             playerId.OnValueChanged += HandleIdChanged;
 
-            if (IsServer) character.Value = FirstFreeCharacter();
+            if (IsServer)
+            {
+                character.Value = FirstFreeCharacter();
+                Interactor = IsOwner ? CrewLineup.Instance.LocalInteractor : gameObject.AddComponent<PlayerInteractor>();
+                // Until a match gives them a slot, nobody is behind it
+                if (!IsOwner) Interactor.ActForRemotePlayer(int.MaxValue, Hand);
+            }
             if (IsOwner) playerId.Value = AuthenticationService.Instance.PlayerId;
             ShowCharacter();
         }
@@ -70,6 +99,9 @@ namespace PCLockdown.Online
         {
             character.OnValueChanged -= HandleCharacterChanged;
             playerId.OnValueChanged -= HandleIdChanged;
+            if (IsServer && MatchSync.Instance != null) MatchSync.Instance.HandlePlayerLeft(this);
+            // Parts in this player's hand must outlive them
+            foreach (PCPartItem part in GetComponentsInChildren<PCPartItem>(true)) part.transform.SetParent(null);
             spawned.Remove(this);
             OnPlayersChanged?.Invoke();
         }

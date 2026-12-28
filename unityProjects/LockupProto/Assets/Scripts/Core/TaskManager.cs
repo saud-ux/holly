@@ -172,6 +172,22 @@ namespace PCLockdown.Core
             SetProgress(id, 1f);
         }
 
+        /// <summary>Progress in whole percent, where 100 means complete.</summary>
+        public byte PercentAt(int index)
+        {
+            GameTaskEntry t = tasks[index];
+            return t.isComplete ? (byte)100 : (byte)Mathf.Clamp(Mathf.FloorToInt(t.progress * 100f), 0, 99);
+        }
+
+        /// <summary>Shows progress decided by the host, without checking for a win.</summary>
+        public void ShowPercent(int index, byte percent)
+        {
+            if (PercentAt(index) == percent) return;
+            tasks[index].progress = percent / 100f;
+            tasks[index].isComplete = percent == 100;
+            OnTasksChanged?.Invoke();
+        }
+
         public void SabotageTask(TaskId id)
         {
             GameTaskEntry t = GetTask(id);

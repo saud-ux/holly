@@ -157,6 +157,19 @@ namespace PCLockdown.PCBuilding
             if (rb != null) rb.isKinematic = false;
         }
 
+        /// <summary>Shows the part where the host has it. The host alone simulates its fall.</summary>
+        public void ShowAt(Vector3 position, Quaternion rotation)
+        {
+            isHeld = false;
+            isInstalled = false;
+            gameObject.SetActive(true);
+            transform.SetParent(null);
+            transform.localScale = homeScale;
+            transform.SetPositionAndRotation(position, rotation);
+            if (col != null) col.enabled = true;
+            if (rb != null) rb.isKinematic = true;
+        }
+
         public void OnInstalled(Transform slotTransform)
         {
             isHeld = false;

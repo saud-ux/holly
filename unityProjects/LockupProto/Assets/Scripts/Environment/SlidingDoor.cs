@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace PCLockdown.Environment
@@ -16,17 +17,21 @@ namespace PCLockdown.Environment
 
         private Vector3 leftClosedPos;
         private Vector3 rightClosedPos;
-        private int occupants = 0;
+        private readonly HashSet<Collider> occupants = new HashSet<Collider>();
+        private Collider sensor;
 
         private void Start()
         {
+            sensor = GetComponent<Collider>();
             if (leftLeaf != null) leftClosedPos = leftLeaf.localPosition;
             if (rightLeaf != null) rightClosedPos = rightLeaf.localPosition;
         }
 
         private void Update()
         {
-            bool shouldOpen = occupants > 0;
+            // Players who are teleported away or leave the game never trigger an exit
+            occupants.RemoveWhere(c => c == null || !c.enabled || !c.gameObject.activeInHierarchy || !c.bounds.Intersects(sensor.bounds));
+            bool shouldOpen = occupants.Count > 0;
             if (leftLeaf != null)
             {
                 Vector3 target = shouldOpen ? leftClosedPos + Vector3.left * openDistance : leftClosedPos;
@@ -41,12 +46,12 @@ namespace PCLockdown.Environment
 
         private void OnTriggerEnter(Collider other)
         {
-            if (other.CompareTag(triggerTag)) occupants++;
+            if (other.CompareTag(triggerTag)) occupants.Add(other);
         }
 
         private void OnTriggerExit(Collider other)
         {
-            if (other.CompareTag(triggerTag)) occupants = Mathf.Max(0, occupants - 1);
+            occupants.Remove(other);
         }
     }
 }

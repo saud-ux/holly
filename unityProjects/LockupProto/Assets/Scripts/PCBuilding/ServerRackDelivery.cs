@@ -13,6 +13,8 @@ namespace PCLockdown.PCBuilding
 
         private bool hasDeliveredPC = false;
 
+        public bool HasDeliveredPC => hasDeliveredPC;
+
         private void Awake()
         {
             GameManager.OnMatchReset += ResetRack;
@@ -25,8 +27,13 @@ namespace PCLockdown.PCBuilding
 
         private void ResetRack()
         {
-            hasDeliveredPC = false;
-            if (onlineIndicatorLight != null) onlineIndicatorLight.SetActive(false);
+            ShowDelivered(false);
+        }
+
+        public void ShowDelivered(bool delivered)
+        {
+            hasDeliveredPC = delivered;
+            if (onlineIndicatorLight != null) onlineIndicatorLight.SetActive(delivered);
         }
 
         public string GetPrompt()
@@ -51,17 +58,16 @@ namespace PCLockdown.PCBuilding
 
             bool faulty = pc.IsFaulty;
             PCWorkbench bench = pc.SourceBench;
-            Destroy(pc.gameObject);
+            bench.RemoveCompletedPC();
 
             if (faulty)
             {
                 if (faultSmokeVfx != null) faultSmokeVfx.Play();
-                if (bench != null) bench.RestartBuild();
+                bench.RestartBuild();
             }
             else
             {
-                hasDeliveredPC = true;
-                if (onlineIndicatorLight != null) onlineIndicatorLight.SetActive(true);
+                ShowDelivered(true);
             }
 
             GameManager.Instance?.RegisterDeliveredPC(faulty);

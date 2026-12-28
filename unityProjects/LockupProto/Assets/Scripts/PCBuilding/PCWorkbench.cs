@@ -25,6 +25,10 @@ namespace PCLockdown.PCBuilding
 
         private bool isCompleted = false;
 
+        public IReadOnlyList<AssemblySlot> Slots => orderedSlots;
+        /// <summary>The finished PC from this bench until it is delivered.</summary>
+        public PCPartItem CompletedPC { get; private set; }
+
         private void Awake()
         {
             GameManager.OnMatchReset += ClearBench;
@@ -40,6 +44,7 @@ namespace PCLockdown.PCBuilding
         {
             foreach (var slot in orderedSlots) slot.RemovePart();
             isCompleted = false;
+            CompletedPC = null;
             if (completionLight != null) completionLight.SetActive(false);
         }
 
@@ -51,6 +56,35 @@ namespace PCLockdown.PCBuilding
                 if (slot.IsFilled) slot.InstalledPart.ResetToStart();
             }
             ClearBench();
+        }
+
+        public int SlotOf(PCPartItem part)
+        {
+            return orderedSlots.FindIndex(slot => slot.InstalledPart == part);
+        }
+
+        /// <summary>Frees the slot a part is in, if it is in one of these.</summary>
+        public void TakeOut(PCPartItem part)
+        {
+            int slot = SlotOf(part);
+            if (slot >= 0) orderedSlots[slot].RemovePart();
+        }
+
+        public void RemoveCompletedPC()
+        {
+            if (CompletedPC != null) Destroy(CompletedPC.gameObject);
+            CompletedPC = null;
+        }
+
+        /// <summary>Brings the bench in line with slots filled by the host. Returns true when a finished PC appeared.</summary>
+        public bool RefreshFromSlots()
+        {
+            bool isFull = GetNextEmptySlot() == null;
+            if (isFull == isCompleted) return false;
+            isCompleted = isFull;
+            if (completionLight != null) completionLight.SetActive(isFull);
+            if (isFull) SpawnCompletedPC(false);
+            return isFull;
         }
 
         public AssemblySlot GetNextEmptySlot()
@@ -161,6 +195,7 @@ namespace PCLockdown.PCBuilding
             PCPartItem pcItem = pcObj.GetComponent<PCPartItem>();
             if (pcItem == null) pcItem = pcObj.AddComponent<PCPartItem>();
             pcItem.MakeCompletedPC(this, faulty);
+            CompletedPC = pcItem;
 
             // The loose parts are now inside the finished PC
             foreach (var slot in orderedSlots) slot.InstalledPart.gameObject.SetActive(false);

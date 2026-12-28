@@ -105,12 +105,16 @@ namespace PCLockdown.UI
         {
             if (activeTimedTask != null)
             {
-                timedElapsed += Time.deltaTime;
-                float pct = Mathf.Clamp01(timedElapsed / Mathf.Max(0.5f, activeTimedTask.DurationSeconds));
-                TaskManager.Instance?.SetProgress(activeTimedTask.TaskId, pct);
-                if (pct >= 1f)
+                GameTaskEntry task = TaskManager.Instance.GetTask(activeTimedTask.TaskId);
+                // Online, the host runs the timer and this window only follows it
+                if (!GameManager.Instance.IsOnline)
                 {
-                    ShowToast($"اكتملت المهمة: {TaskManager.Instance?.GetTask(activeTimedTask.TaskId)?.titleAr}");
+                    timedElapsed += Time.deltaTime;
+                    TaskManager.Instance.SetProgress(activeTimedTask.TaskId, Mathf.Clamp01(timedElapsed / Mathf.Max(0.5f, activeTimedTask.DurationSeconds)));
+                }
+                if (task.isComplete)
+                {
+                    ShowToast($"اكتملت المهمة: {task.titleAr}");
                     activeTimedTask = null;
                     timedElapsed = 0f;
                 }
@@ -118,7 +122,7 @@ namespace PCLockdown.UI
 
             if (Input.GetKeyDown(KeyCode.Escape))
             {
-                if (activeTimedTask != null) { activeTimedTask = null; timedElapsed = 0f; }
+                if (activeTimedTask != null) CancelTimedTask();
                 else if (activeSub != SubPanel.None) activeSub = SubPanel.None;
                 else if (showCameraOverlay) showCameraOverlay = false;
                 else if (GameManager.Instance != null && GameManager.Instance.CurrentPhase == GamePhase.Playing) activeSub = SubPanel.Settings;
@@ -132,6 +136,13 @@ namespace PCLockdown.UI
             timedElapsed = 0f;
         }
 
+        private void CancelTimedTask()
+        {
+            if (GameManager.Instance.IsOnline) MatchSync.Instance.RequestCancelTimedTask();
+            activeTimedTask = null;
+            timedElapsed = 0f;
+        }
+
         private void HandlePhaseChanged(GamePhase phase)
         {
             activeSub = SubPanel.None;
@@ -140,10 +151,15 @@ namespace PCLockdown.UI
 
             if (localPlayer != null)
             {
-                if (phase == GamePhase.Lobby && lobbySpawnAnchor != null)
+                GameManager gm = GameManager.Instance;
+                // In an online lobby everyone has their own spot, which CrewLineup knows
+                if (phase == GamePhase.Lobby && lobbySpawnAnchor != null && !gm.IsOnline)
                     localPlayer.Teleport(lobbySpawnAnchor.position, lobbySpawnAnchor.rotation);
                 else if (phase == GamePhase.Playing && matchSpawnAnchor != null)
-                    localPlayer.Teleport(matchSpawnAnchor.position, matchSpawnAnchor.rotation);
+                {
+                    Vector3 offset = gm.IsOnline ? matchSpawnAnchor.rotation * PCPanicConfig.MatchSpawnOffset(gm.LocalPlayer.slotIndex) : Vector3.zero;
+                    localPlayer.Teleport(matchSpawnAnchor.position + offset, matchSpawnAnchor.rotation);
+                }
             }
         }
 
@@ -292,26 +308,47 @@ namespace PCLockdown.UI
             if (GUI.Button(new Rect(hr.x + 16, hr.y + 224, 256, 30), "MAIN MENU")) gm.ReturnToMainMenu();
         }
 
-        private void DrawNameTags(RoomService room)
+        private void DrawNameTags(GameManager gm)
         {
             Camera view = localPlayer != null ? localPlayer.ViewCamera : null;
             if (view == null) return;
-            foreach (OnlinePlayer other in OnlinePlayer.Spawned)
+            foreach (PlayerSlotInfo player in gm.Players)
             {
-                if (other.IsOwner) continue;
-                Vector3 head = view.WorldToScreenPoint(other.transform.position + Vector3.up * 2.0f);
-                if (head.z <= 0f) continue;
-                string otherId = other.PlayerId;
-                foreach (RoomMember member in room.Members)
-                {
-                    if (member.id != otherId) continue;
-                    Rect tag = new Rect(head.x - 100, Screen.height - head.y - 24, 200, 24);
-                    GUI.color = Color.black;
-                    GUI.Label(new Rect(tag.x + 1, tag.y + 1, tag.width, tag.height), member.name, nameTagStyle);
-                    GUI.color = Color.white;
-                    GUI.Label(tag, member.name, nameTagStyle);
-                }
+                OnlinePlayer other = player.isLocalPlayer ? null : OnlinePlayer.FindClient(player.clientId);
+                if (other == null) continue;
+                Vector3 aboveHead = other.transform.position + Vector3.up * 2.0f;
+                Vector3 onScreen = view.WorldToScreenPoint(aboveHead);
+                // Names must not give players away through walls
+                bool isHidden = Physics.Linecast(view.transform.position, aboveHead, ~0, QueryTriggerInteraction.Ignore);
+                if (onScreen.z <= 0f || isHidden) continue;
+
+                Rect tag = new Rect(onScreen.x - 100, Screen.height - onScreen.y - 24, 200, 24);
+                GUI.color = Color.black;
+                GUI.Label(new Rect(tag.x + 1, tag.y + 1, tag.width, tag.height), player.displayName, nameTagStyle);
+                GUI.color = IsFellowImpostor(gm, player) ? new Color(1f, 0.45f, 0.40f) : Color.white;
+                GUI.Label(tag, player.displayName, nameTagStyle);
+                GUI.color = Color.white;
             }
+        }
+
+        private static bool IsFellowImpostor(GameManager gm, PlayerSlotInfo player)
+        {
+            return !player.isLocalPlayer && player.role == PlayerRole.Impostor && gm.LocalPlayer != null && gm.LocalPlayer.role == PlayerRole.Impostor;
+        }
+
+        /// <summary>Tells an impostor in an online match who is on their side.</summary>
+        private void DrawFellowImpostors(GameManager gm)
+        {
+            string names = "";
+            foreach (PlayerSlotInfo player in gm.Players)
+            {
+                if (IsFellowImpostor(gm, player)) names += (names.Length > 0 ? "، " : "") + player.displayName;
+            }
+            if (names.Length == 0) return;
+            GUI.color = new Color(0.30f, 0.07f, 0.07f, 0.88f);
+            GUI.Box(new Rect(14, 176, 330, 40), "", boxStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(28, 185, 306, 24), $"المخربين معك: {names}", bodyStyle);
         }
 
         private void DrawImpostorButtons(GameManager gm, float x, float y)
@@ -328,7 +365,7 @@ namespace PCLockdown.UI
         private void DrawOnlineLobbyHUD(GameManager gm)
         {
             RoomService room = RoomService.Instance;
-            DrawNameTags(room);
+            DrawNameTags(gm);
 
             Rect cr = new Rect(Screen.width * 0.5f - 170, 18, 340, 92);
             GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.90f);
@@ -358,7 +395,7 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(pr.x + 40, y, 240, 22), player.displayName + tags, bodyStyle);
             }
 
-            Rect hr = new Rect(Screen.width - 310, 110, 290, 232);
+            Rect hr = new Rect(Screen.width - 310, 110, 290, 246);
             GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.92f);
             GUI.Box(hr, "", boxStyle);
             GUI.color = Color.white;
@@ -367,15 +404,21 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "HOST CONSOLE (LOBBY)", headerStyle);
                 GUI.Label(new Rect(hr.x + 16, hr.y + 40, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
                 DrawImpostorButtons(gm, hr.x + 16, hr.y + 66);
-                GUI.Label(new Rect(hr.x + 16, hr.y + 108, 258, 26), "بدء المباراة أونلاين قيد التطوير.", bodyStyle);
+                bool canStart = gm.Players.Count >= GameManager.MinOnlinePlayers;
+                GUI.enabled = canStart;
+                GUI.backgroundColor = new Color(0.16f, 0.72f, 0.36f);
+                if (GUI.Button(new Rect(hr.x + 16, hr.y + 108, 256, 40), canStart ? "START MATCH" : "بانتظار لاعب ثاني", btnStyle))
+                    gm.StartMatch();
+                GUI.backgroundColor = Color.white;
+                GUI.enabled = true;
             }
             else
             {
                 GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "WAITING FOR HOST", headerStyle);
                 GUI.Label(new Rect(hr.x + 16, hr.y + 44, 258, 40), "الهوست هو اللي يبدأ المباراة.", bodyStyle);
             }
-            if (GUI.Button(new Rect(hr.x + 16, hr.y + 142, 256, 30), "SETTINGS")) activeSub = SubPanel.Settings;
-            if (GUI.Button(new Rect(hr.x + 16, hr.y + 182, 256, 34), room.IsHost ? "CLOSE ROOM" : "LEAVE ROOM", btnStyle))
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 158, 256, 30), "SETTINGS")) activeSub = SubPanel.Settings;
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 196, 256, 34), room.IsHost ? "CLOSE ROOM" : "LEAVE ROOM", btnStyle))
                 _ = room.LeaveRoomAsync();
         }
 
@@ -387,6 +430,11 @@ namespace PCLockdown.UI
             string roleStr = gm.LocalPlayer != null && gm.LocalPlayer.role == PlayerRole.Impostor ? "IMPOSTOR (Saboteur)" : "TECHNICIAN";
             int aliveCount = 0;
             foreach (var p in gm.Players) if (p.isAlive) aliveCount++;
+            if (gm.IsOnline)
+            {
+                DrawNameTags(gm);
+                DrawFellowImpostors(gm);
+            }
 
             // Top-left status bar
             GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.86f);
@@ -396,7 +444,7 @@ namespace PCLockdown.UI
             GUI.color = gm.LocalPlayer != null && gm.LocalPlayer.role == PlayerRole.Impostor ? new Color(1f, 0.45f, 0.40f) : new Color(0.50f, 1f, 0.62f);
             GUI.Label(new Rect(28, 48, 300, 22), $"Role: {roleStr}", bodyStyle);
             GUI.color = Color.white;
-            GUI.Label(new Rect(28, 70, 300, 22), $"Time: {min:00}:{sec:00}   |   Alive: {aliveCount}/{gm.MaxPlayers}", bodyStyle);
+            GUI.Label(new Rect(28, 70, 300, 22), $"Time: {min:00}:{sec:00}   |   Alive: {aliveCount}/{gm.Players.Count}", bodyStyle);
             GUI.Label(new Rect(28, 92, 300, 22), $"Power: {(gm.PowerOnline ? "ONLINE" : "OFFLINE (Fix Breaker!)")}   |   Mic: {Mathf.RoundToInt(PCPanicConfig.ProximityVoiceMeters)}m", bodyStyle);
             GUI.Label(new Rect(28, 114, 300, 42), "WASD Move • RMB Look • [V] Cam • [E] Use • [Q] Drop", bodyStyle);
 
@@ -471,7 +519,7 @@ namespace PCLockdown.UI
                 GUI.DrawTexture(new Rect(mr.x + 22, mr.y + 56, 376 * pct, 24), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.Label(new Rect(mr.x + 20, mr.y + 88, 200, 24), $"{Mathf.RoundToInt(pct * 100)}% Completed", bodyStyle);
-                if (GUI.Button(new Rect(mr.x + 280, mr.y + 98, 120, 34), "CANCEL")) { activeTimedTask = null; timedElapsed = 0f; }
+                if (GUI.Button(new Rect(mr.x + 280, mr.y + 98, 120, 34), "CANCEL")) CancelTimedTask();
             }
         }
 
@@ -563,10 +611,20 @@ namespace PCLockdown.UI
             GUI.color = Color.white;
             GUI.Label(new Rect(r.x + 24, r.y + 28, 512, 42), techWon ? "TECHNICIANS WIN!" : "IMPOSTORS WIN!", titleStyle);
             GUI.Label(new Rect(r.x + 24, r.y + 84, 512, 60), GameManager.Instance.LastResultMessage, bodyStyle);
-            if (GUI.Button(new Rect(r.x + 24, r.y + 190, 240, 48), "BACK TO LOBBY", btnStyle))
-                GameManager.Instance.EnterLobby();
-            if (GUI.Button(new Rect(r.x + 296, r.y + 190, 240, 48), "MAIN MENU", btnStyle))
-                GameManager.Instance.ReturnToMainMenu();
+            GameManager gm = GameManager.Instance;
+            Rect left = new Rect(r.x + 24, r.y + 190, 240, 48);
+            Rect right = new Rect(r.x + 296, r.y + 190, 240, 48);
+            if (gm.IsOnline)
+            {
+                if (!gm.IsAuthority) GUI.Label(left, "بانتظار الهوست يرجّعكم للوبي.", bodyStyle);
+                else if (GUI.Button(left, "BACK TO LOBBY", btnStyle)) gm.ReturnToOnlineLobby();
+                if (GUI.Button(right, gm.IsAuthority ? "CLOSE ROOM" : "LEAVE ROOM", btnStyle)) _ = RoomService.Instance.LeaveRoomAsync();
+                return;
+            }
+            if (GUI.Button(left, "BACK TO LOBBY", btnStyle))
+                gm.EnterLobby();
+            if (GUI.Button(right, "MAIN MENU", btnStyle))
+                gm.ReturnToMainMenu();
         }
 
         private void DrawSubPanel()

@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using PCLockdown.Core;
+using PCLockdown.Online;
 
 namespace PCLockdown.Gameplay
 {
@@ -78,6 +79,14 @@ namespace PCLockdown.Gameplay
                 RefreshVisuals();
                 return;
             }
+            // Online, the host runs the timer for whoever is at the station
+            if (GameManager.Instance.IsOnline) MatchSync.Instance.BeginTimedTask(this, interactor);
+            else ShowTimer();
+        }
+
+        /// <summary>Opens the progress window on this device.</summary>
+        public void ShowTimer()
+        {
             OnTimedTaskRequested?.Invoke(this);
         }
 

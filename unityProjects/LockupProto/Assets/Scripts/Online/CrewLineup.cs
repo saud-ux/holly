@@ -19,10 +19,12 @@ namespace PCLockdown.Online
         private readonly List<List<GameObject>> bodyParts = new List<List<GameObject>>();
         private readonly List<Pose> spots = new List<Pose>();
         private bool isOnline;
+        private bool wasInLobby;
         private int localCharacter = -1;
 
         public static CrewLineup Instance { get; private set; }
         public PlayerController LocalPlayer => localPlayer;
+        public PlayerInteractor LocalInteractor { get; private set; }
 
         public void Configure(PlayerController player, List<Transform> characters)
         {
@@ -33,6 +35,7 @@ namespace PCLockdown.Online
         private void Awake()
         {
             Instance = this;
+            LocalInteractor = localPlayer.GetComponent<PlayerInteractor>();
             foreach (Transform member in crew)
             {
                 List<GameObject> parts = new List<GameObject>();
@@ -63,15 +66,14 @@ namespace PCLockdown.Online
             }
             if (!isOnline) return;
 
-            int assigned = -1;
-            foreach (OnlinePlayer player in OnlinePlayer.Spawned)
+            OnlinePlayer me = OnlinePlayer.Local;
+            bool isInLobby = gm.CurrentPhase == GamePhase.Lobby;
+            bool cameBack = isInLobby && !wasInLobby;
+            wasInLobby = isInLobby;
+            if (me != null && me.Character >= 0 && (me.Character != localCharacter || cameBack))
             {
-                if (player.IsOwner) assigned = player.Character;
-            }
-            if (assigned >= 0 && assigned != localCharacter)
-            {
-                localCharacter = assigned;
-                BecomeCharacter(assigned);
+                localCharacter = me.Character;
+                BecomeCharacter(localCharacter);
             }
         }
 

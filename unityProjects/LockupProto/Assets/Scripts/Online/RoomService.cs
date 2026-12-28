@@ -21,8 +21,8 @@ namespace PCLockdown.Online
         public string name;
         public bool isHost;
         public bool isLocal;
-        /// <summary>Which crew character they are, or -1 until the host has picked.</summary>
-        public int character;
+        /// <summary>Their character in the scene, or null while they are still connecting.</summary>
+        public OnlinePlayer avatar;
     }
 
     /// <summary>
@@ -95,6 +95,28 @@ namespace PCLockdown.Online
         public Task LeaveRoomAsync()
         {
             return CloseAsync("");
+        }
+
+        /// <summary>Leaves the room and tells the player why.</summary>
+        public void LeaveBecause(string message)
+        {
+            _ = CloseAsync(message);
+        }
+
+        /// <summary>Host only: keeps new players out while a match runs.</summary>
+        public async void SetLocked(bool locked)
+        {
+            if (!IsHost) return;
+            try
+            {
+                IHostSession hosted = session.AsHost();
+                hosted.IsLocked = locked;
+                await hosted.SavePropertiesAsync();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[RoomService] Could not {(locked ? "lock" : "unlock")} the room: {e.Message}");
+            }
         }
 
         private async Task EnterAsync(string playerName, Func<Dictionary<string, PlayerProperty>, Task<ISession>> open)
@@ -226,7 +248,7 @@ namespace PCLockdown.Online
                     name = shownName.Length > 0 ? shownName : $"لاعب {members.Count + 1}",
                     isHost = player.Id == session.Host,
                     isLocal = player.Id == session.CurrentPlayer?.Id,
-                    character = OnlinePlayer.FindCharacter(player.Id)
+                    avatar = OnlinePlayer.FindMember(player.Id)
                 });
             }
             OnMembersChanged?.Invoke();
@@ -265,6 +287,7 @@ namespace PCLockdown.Online
                 bool badCode = sessionError.Message.IndexOf("session code", StringComparison.OrdinalIgnoreCase) >= 0;
                 if (badCode || sessionError.Error == SessionError.SessionNotFound) return "ما فيه غرفة بهذا الكود.";
                 if (sessionError.Error == SessionError.RateLimitExceeded) return "محاولات كثيرة، انتظر شوي وجرّب.";
+                if (sessionError.Message.IndexOf("locked", StringComparison.OrdinalIgnoreCase) >= 0) return "المباراة بدأت. انتظر لين تخلص.";
                 if (sessionError.Message.IndexOf("full", StringComparison.OrdinalIgnoreCase) >= 0) return "الغرفة مليانة.";
             }
             if (Application.internetReachability == NetworkReachability.NotReachable) return "ما فيه إنترنت.";
