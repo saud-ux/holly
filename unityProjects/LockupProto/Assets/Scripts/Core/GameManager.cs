@@ -112,15 +112,15 @@ namespace PCLockdown.Core
             OnRosterChanged?.Invoke();
 
             RoomService.Instance.OnRoomEntered += EnterOnlineLobby;
-            RoomService.Instance.OnMembersChanged += RefreshOnlineRoster;
             RoomService.Instance.OnRoomClosed += LeaveOnlineLobby;
+            OnlinePlayer.OnPlayersChanged += RefreshOnlineRoster;
         }
 
         private void OnDestroy()
         {
+            OnlinePlayer.OnPlayersChanged -= RefreshOnlineRoster;
             if (RoomService.Instance == null) return;
             RoomService.Instance.OnRoomEntered -= EnterOnlineLobby;
-            RoomService.Instance.OnMembersChanged -= RefreshOnlineRoster;
             RoomService.Instance.OnRoomClosed -= LeaveOnlineLobby;
         }
 
@@ -201,7 +201,7 @@ namespace PCLockdown.Core
             if (!IsOnline || !IsAuthority) return;
             ResetWorld();
             ShowOnlineLobby();
-            RoomService.Instance.SetLocked(false);
+            RoomService.Instance.IsLocked = false;
         }
 
         private void LeaveOnlineLobby(string message)
@@ -218,7 +218,7 @@ namespace PCLockdown.Core
         {
             // A running match keeps the players it started with
             if (!IsOnline || currentPhase != GamePhase.Lobby) return;
-            players = PCPanicConfig.BuildOnlineRoster(RoomService.Instance.Members);
+            players = PCPanicConfig.BuildOnlineRoster(OnlinePlayer.Spawned);
             OnRosterChanged?.Invoke();
         }
 
@@ -294,10 +294,9 @@ namespace PCLockdown.Core
             {
                 if (!IsAuthority || currentPhase != GamePhase.Lobby) return;
                 RefreshOnlineRoster();
-                // Whoever is missing now would be left out of the whole match
-                if (players.Count < MinOnlinePlayers || !RoomService.Instance.IsListComplete) return;
+                if (players.Count < MinOnlinePlayers) return;
                 PCPanicConfig.DealRoles(players, PCPanicConfig.LimitImpostors(impostorCount, players.Count));
-                RoomService.Instance.SetLocked(true);
+                RoomService.Instance.IsLocked = true;
             }
             else
             {
@@ -417,7 +416,7 @@ namespace PCLockdown.Core
         {
             if (!IsOnline) return "local_host";
             OnlinePlayer avatar = OnlinePlayer.FindClient(player.clientId);
-            return avatar != null && avatar.PlayerId.Length > 0 ? avatar.PlayerId : $"client_{player.clientId}";
+            return avatar != null ? avatar.Account : $"client_{player.clientId}";
         }
 
         private bool IsAliveSlot(int slot)

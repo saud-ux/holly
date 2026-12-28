@@ -37,7 +37,7 @@ namespace PCLockdown.Core
         public const int MaxPlayers = 16;
         public const string GameTitle = "WHO BROKE IT?";
         /// <summary>Change it with every build that is given out: devices with different versions cannot play together.</summary>
-        public const string Version = "v1.1.0";
+        public const string Version = "v1.2.0";
 
         public static int HostImpostorCount = 2;      // 1, 2, or 3
         public const float MinVoiceMeters = 4f;
@@ -70,23 +70,22 @@ namespace PCLockdown.Core
         };
 
         /// <summary>One slot per real player in the room. Roles are not dealt here.</summary>
-        public static List<PlayerSlotInfo> BuildOnlineRoster(IReadOnlyList<RoomMember> members)
+        public static List<PlayerSlotInfo> BuildOnlineRoster(IReadOnlyList<OnlinePlayer> avatars)
         {
-            List<PlayerSlotInfo> list = new List<PlayerSlotInfo>(members.Count);
-            for (int i = 0; i < members.Count; i++)
+            List<PlayerSlotInfo> list = new List<PlayerSlotInfo>(avatars.Count);
+            for (int i = 0; i < avatars.Count; i++)
             {
-                OnlinePlayer avatar = members[i].avatar;
-                int character = avatar != null && avatar.Character >= 0 ? avatar.Character : i;
-                var c = CrewPalette16[character];
+                OnlinePlayer avatar = avatars[i];
+                var c = CrewPalette16[avatar.Character];
                 list.Add(new PlayerSlotInfo
                 {
                     slotIndex = i,
-                    displayName = members[i].name,
+                    displayName = avatar.DisplayName,
                     colorNameAr = c.nameAr,
                     outfitColor = c.color,
                     role = PlayerRole.Technician,
-                    isLocalPlayer = members[i].isLocal,
-                    clientId = avatar != null ? avatar.OwnerClientId : ulong.MaxValue
+                    isLocalPlayer = avatar.IsOwner,
+                    clientId = avatar.OwnerClientId
                 });
             }
             return list;

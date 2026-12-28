@@ -474,7 +474,7 @@ namespace PCLockdown.UI
                 GUI.DrawTexture(new Rect(pr.x + 16, y + 4, 14, 14), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 if (ProximityVoiceManager.Instance.IsSpeaking(player)) DrawFrame(new Rect(pr.x + 11, y - 1, 24, 24), SpeakingColor);
-                string tags = (room.Members[i].isHost ? "  [HOST]" : "") + (player.isLocalPlayer ? "  (أنت)" : "");
+                string tags = (i == 0 ? "  [HOST]" : "") + (player.isLocalPlayer ? "  (أنت)" : "");
                 GUI.Label(new Rect(pr.x + 40, y, 240, 22), player.displayName + tags, bodyStyle);
             }
 
@@ -487,10 +487,10 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "HOST CONSOLE (LOBBY)", headerStyle);
                 GUI.Label(new Rect(hr.x + 16, hr.y + 40, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
                 DrawImpostorButtons(gm, hr.x + 16, hr.y + 66);
-                string wait = gm.Players.Count < GameManager.MinOnlinePlayers ? "بانتظار لاعب ثاني" : !room.IsListComplete ? "نحدّث قائمة اللاعبين..." : "";
-                GUI.enabled = wait.Length == 0;
+                bool canStart = gm.Players.Count >= GameManager.MinOnlinePlayers;
+                GUI.enabled = canStart;
                 GUI.backgroundColor = new Color(0.16f, 0.72f, 0.36f);
-                if (GUI.Button(new Rect(hr.x + 16, hr.y + 108, 256, 40), wait.Length == 0 ? "START MATCH" : wait, btnStyle))
+                if (GUI.Button(new Rect(hr.x + 16, hr.y + 108, 256, 40), canStart ? "START MATCH" : "بانتظار لاعب ثاني", btnStyle))
                     gm.StartMatch();
                 GUI.backgroundColor = Color.white;
                 GUI.enabled = true;

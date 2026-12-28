@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Netcode;
 using Unity.Netcode.Components;
-using Unity.Services.Authentication;
 using UnityEngine;
 using PCLockdown.Core;
 using PCLockdown.PCBuilding;
@@ -12,7 +11,7 @@ namespace PCLockdown.Online
 {
     /// <summary>
     /// A player's character as the others in the room see it. Its owner moves it along with their own
-    /// PlayerController, so their controls never wait for the network. The host picks which character it is.
+    /// PlayerController, so their controls never wait for the network. The host says who it is and picks the character.
     /// </summary>
     [RequireComponent(typeof(NetworkTransform))]
     public class OnlinePlayer : NetworkBehaviour
@@ -22,9 +21,9 @@ namespace PCLockdown.Online
 
         private static readonly List<OnlinePlayer> spawned = new List<OnlinePlayer>();
 
-        private readonly NetworkVariable<int> character = new NetworkVariable<int>(-1);
-        private readonly NetworkVariable<FixedString64Bytes> playerId = new NetworkVariable<FixedString64Bytes>(
-            default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+        private readonly NetworkVariable<int> character = new NetworkVariable<int>();
+        private readonly NetworkVariable<FixedString64Bytes> account = new NetworkVariable<FixedString64Bytes>();
+        private readonly NetworkVariable<FixedString64Bytes> displayName = new NetworkVariable<FixedString64Bytes>();
 
         // Netcode sends this to the owner's device and to nobody else
         private readonly NetworkVariable<PlayerSecret> secret = new NetworkVariable<PlayerSecret>(
@@ -32,14 +31,16 @@ namespace PCLockdown.Online
 
         private NetworkTransform networkTransform;
 
+        /// <summary>Everyone in the room in the order they came, so the host is first. The same on every device.</summary>
         public static IReadOnlyList<OnlinePlayer> Spawned => spawned;
-        /// <summary>Raised when a player appears, leaves, or gets their character.</summary>
+        /// <summary>Raised when a player appears or leaves.</summary>
         public static event Action OnPlayersChanged;
 
-        /// <summary>Which of the 16 crew characters this player is, or -1 until the host has picked.</summary>
+        /// <summary>Which of the 16 crew characters this player is.</summary>
         public int Character => character.Value;
-        /// <summary>The player's id in the room, matching RoomMember.id.</summary>
-        public string PlayerId { get; private set; } = "";
+        /// <summary>The player's account. It stays the same from one room to the next.</summary>
+        public string Account { get; private set; } = "";
+        public string DisplayName { get; private set; } = "";
         /// <summary>Only filled in for this device's own player.</summary>
         public PlayerSecret Secret => secret.Value;
         /// <summary>Where the others see what this player holds.</summary>
@@ -56,7 +57,6 @@ namespace PCLockdown.Online
             OnPlayersChanged = null;
         }
 
-        public static OnlinePlayer FindMember(string memberId) => spawned.Find(p => p.PlayerId == memberId);
         public static OnlinePlayer FindClient(ulong clientId) => spawned.Find(p => p.OwnerClientId == clientId);
 
         private void Awake()
@@ -81,44 +81,32 @@ namespace PCLockdown.Online
         public override void OnNetworkSpawn()
         {
             spawned.Add(this);
-            character.OnValueChanged += HandleCharacterChanged;
-            playerId.OnValueChanged += HandleIdChanged;
-            PlayerId = playerId.Value.ToString();
+            spawned.Sort((a, b) => a.OwnerClientId.CompareTo(b.OwnerClientId));
 
             if (IsServer)
             {
+                RoomGuest guest = RoomService.Instance.GuestOf(OwnerClientId);
+                account.Value = new FixedString64Bytes(guest.account);
+                displayName.Value = new FixedString64Bytes(guest.name);
                 character.Value = FirstFreeCharacter();
                 Interactor = IsOwner ? CrewLineup.Instance.LocalInteractor : gameObject.AddComponent<PlayerInteractor>();
                 // Until a match gives them a slot, nobody is behind it
                 if (!IsOwner) Interactor.ActForRemotePlayer(int.MaxValue, Hand);
             }
-            if (IsOwner) playerId.Value = AuthenticationService.Instance.PlayerId;
-            ShowCharacter();
+            // The host fills these in before anyone else gets to see the player, and never changes them
+            Account = account.Value.ToString();
+            DisplayName = RoomService.CleanName(displayName.Value.ToString());
+            // Owners already see their own body
+            if (!IsOwner && CrewLineup.Instance != null) CrewLineup.Instance.Dress(transform, Character);
+            OnPlayersChanged?.Invoke();
         }
 
         public override void OnNetworkDespawn()
         {
-            character.OnValueChanged -= HandleCharacterChanged;
-            playerId.OnValueChanged -= HandleIdChanged;
             if (IsServer && MatchSync.Instance != null) MatchSync.Instance.HandlePlayerLeft(this);
             // Parts in this player's hand must outlive them
             foreach (PCPartItem part in GetComponentsInChildren<PCPartItem>(true)) part.transform.SetParent(null);
             spawned.Remove(this);
-            OnPlayersChanged?.Invoke();
-        }
-
-        private void HandleCharacterChanged(int before, int now) => ShowCharacter();
-
-        private void HandleIdChanged(FixedString64Bytes before, FixedString64Bytes now)
-        {
-            PlayerId = now.ToString();
-            OnPlayersChanged?.Invoke();
-        }
-
-        private void ShowCharacter()
-        {
-            // Owners already see their own body
-            if (!IsOwner && Character >= 0 && CrewLineup.Instance != null) CrewLineup.Instance.Dress(transform, Character);
             OnPlayersChanged?.Invoke();
         }
 

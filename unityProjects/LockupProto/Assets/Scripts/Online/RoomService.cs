@@ -5,9 +5,12 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
 using Unity.Services.Authentication;
 using Unity.Services.Core;
 using Unity.Services.Multiplayer;
+using Unity.Services.Relay;
+using Unity.Services.Relay.Models;
 using UnityEngine;
 using PCLockdown.Core;
 
@@ -15,46 +18,58 @@ namespace PCLockdown.Online
 {
     public enum RoomState { Offline, Connecting, InRoom, Leaving }
 
-    public class RoomMember
+    /// <summary>What a device tells the host about its player when it asks to come in.</summary>
+    [Serializable]
+    public class RoomGuest
     {
-        public string id;
+        public string account;
         public string name;
-        public bool isHost;
-        public bool isLocal;
-        /// <summary>Their character in the scene, or null while they are still connecting.</summary>
-        public OnlinePlayer avatar;
+        public int fingerprint;
     }
 
     /// <summary>
-    /// Creates, joins and leaves online rooms by code. A room lives as long as its host:
-    /// when the host goes, everyone returns to the menu.
+    /// Creates, joins and leaves online rooms by code. Only the host lets players in, and OnlinePlayer.Spawned is who
+    /// is there. A room lives as long as its host: when the host goes, everyone returns to the menu.
     /// </summary>
+    /// <remarks>
+    /// Unity's ready-made rooms (sessions) are not used on purpose. They remove players by their place in a list that
+    /// is ordered differently on each device, so when one player left, another one was thrown out too.
+    /// </remarks>
     public class RoomService : MonoBehaviour
     {
         public const int MaxNameLength = 16;
-        private const string NameProperty = "name";
         private const string SavedNameKey = "WhoBrokeIt.PlayerName";
-        private const int ReloadDelayMs = 2000;
+        private const float JoinTimeoutSeconds = 20f;
+        private const int MaxAccountBytes = 60;
+        // Lets a few more connect than fit in the room, so the host can tell them why they may not come in
+        private const int SpareConnections = 4;
+
+        private const string RefusedVersion = "version";
+        private const string RefusedLocked = "locked";
+        private const string RefusedFull = "full";
+        private const string RefusedTwice = "twice";
+
+        private class RefusedException : Exception
+        {
+            public RefusedException(string reason) : base(reason) { }
+        }
 
         public static RoomService Instance { get; private set; }
 
-        private readonly List<RoomMember> members = new List<RoomMember>();
-        private ISession session;
+        // Host: everyone who was let in, by client id
+        private readonly Dictionary<ulong, RoomGuest> guests = new Dictionary<ulong, RoomGuest>();
         private bool runInBackgroundBefore;
-        private bool isReloading;
 
         public RoomState State { get; private set; } = RoomState.Offline;
-        public bool IsHost => session != null && session.IsHost;
-        public string Code => session != null ? session.Code : "";
-        /// <summary>The room's long id. Unlike the code nobody outside the room sees it, so it also names the voice channel.</summary>
-        public string Id => session != null ? session.Id : "";
+        public bool IsHost => NetworkManager.Singleton.IsHost;
+        public string Code { get; private set; } = "";
+        /// <summary>Host only: keeps new players out while a match runs.</summary>
+        public bool IsLocked { get; set; }
         /// <summary>Why the last attempt to create or join failed, in words for the player.</summary>
         public string LastError { get; private set; } = "";
-        public IReadOnlyList<RoomMember> Members => members;
         public static string SavedName => PlayerPrefs.GetString(SavedNameKey, "");
 
         public event Action OnRoomEntered;
-        public event Action OnMembersChanged;
         /// <summary>Raised with a message for the player, or an empty one when they chose to leave.</summary>
         public event Action<string> OnRoomClosed;
 
@@ -68,20 +83,12 @@ namespace PCLockdown.Online
 
         private void OnDestroy()
         {
-            // The session leaves by itself when the game quits
-            Detach();
+            if (State == RoomState.InRoom) Detach();
         }
 
         public Task CreateRoomAsync(string playerName)
         {
-            return EnterAsync(playerName, async properties => await MultiplayerService.Instance.CreateSessionAsync(
-                new SessionOptions
-                {
-                    Name = PCPanicConfig.GameTitle,
-                    MaxPlayers = PCPanicConfig.MaxPlayers,
-                    IsPrivate = true,
-                    PlayerProperties = properties
-                }.WithRelayNetwork()));
+            return EnterAsync(playerName, OpenAsync);
         }
 
         public Task JoinRoomAsync(string code, string playerName)
@@ -92,8 +99,7 @@ namespace PCLockdown.Online
                 LastError = "اكتب كود الغرفة (حروف إنجليزية وأرقام).";
                 return Task.CompletedTask;
             }
-            return EnterAsync(playerName, properties => MultiplayerService.Instance.JoinSessionByCodeAsync(
-                cleanCode, new JoinSessionOptions { PlayerProperties = properties }));
+            return EnterAsync(playerName, network => ConnectAsync(network, cleanCode));
         }
 
         public Task LeaveRoomAsync()
@@ -101,29 +107,7 @@ namespace PCLockdown.Online
             return CloseAsync("");
         }
 
-        /// <summary>Leaves the room and tells the player why.</summary>
-        public void LeaveBecause(string message)
-        {
-            _ = CloseAsync(message);
-        }
-
-        /// <summary>Host only: keeps new players out while a match runs.</summary>
-        public async void SetLocked(bool locked)
-        {
-            if (!IsHost) return;
-            try
-            {
-                IHostSession hosted = session.AsHost();
-                hosted.IsLocked = locked;
-                await hosted.SavePropertiesAsync();
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"[RoomService] Could not {(locked ? "lock" : "unlock")} the room: {e.Message}");
-            }
-        }
-
-        private async Task EnterAsync(string playerName, Func<Dictionary<string, PlayerProperty>, Task<ISession>> open)
+        private async Task EnterAsync(string playerName, Func<NetworkManager, Task> open)
         {
             if (State != RoomState.Offline) return;
 
@@ -138,31 +122,31 @@ namespace PCLockdown.Online
             LastError = "";
             PlayerPrefs.SetString(SavedNameKey, cleanName);
 
-            ISession opened;
+            NetworkManager network = NetworkManager.Singleton;
             try
             {
                 await SignInAsync();
-                // Lets a device with another version of the game read enough to find out, and say so
-                NetworkManager.Singleton.NetworkConfig.EnsureNetworkVariableLengthSafety = true;
-                opened = await open(new Dictionary<string, PlayerProperty>
+                network.NetworkConfig.ConnectionApproval = true;
+                network.NetworkConfig.ConnectionData = Encoding.UTF8.GetBytes(JsonUtility.ToJson(new RoomGuest
                 {
-                    { NameProperty, new PlayerProperty(cleanName, VisibilityPropertyOptions.Member) }
-                });
+                    account = AuthenticationService.Instance.PlayerId,
+                    name = cleanName,
+                    fingerprint = GameManager.Instance.World.Fingerprint
+                }));
+                await open(network);
+                await WaitUntilInsideAsync(network);
             }
             catch (Exception e)
             {
                 Debug.LogWarning($"[RoomService] Could not enter the room: {e}");
                 LastError = Describe(e);
+                await StopAsync(network);
                 State = RoomState.Offline;
                 return;
             }
 
-            // The game may have closed while connecting
-            if (this == null) return;
-
-            Attach(opened);
+            Attach();
             State = RoomState.InRoom;
-            RefreshMembers();
             OnRoomEntered?.Invoke();
         }
 
@@ -172,16 +156,90 @@ namespace PCLockdown.Online
             if (!AuthenticationService.Instance.IsSignedIn) await AuthenticationService.Instance.SignInAnonymouslyAsync();
         }
 
-        private void Attach(ISession opened)
+        private async Task OpenAsync(NetworkManager network)
         {
-            session = opened;
-            session.Changed += RefreshMembers;
-            session.Deleted += HandleRoomDeleted;
-            session.SessionHostChanged += HandleHostChanged;
-            session.RemovedFromSession += HandleConnectionLost;
-            NetworkManager.Singleton.OnClientStopped += HandleNetworkStopped;
-            OnlinePlayer.OnPlayersChanged += RefreshMembers;
+            Allocation relay = await RelayService.Instance.CreateAllocationAsync(PCPanicConfig.MaxPlayers - 1 + SpareConnections);
+            Code = await RelayService.Instance.GetJoinCodeAsync(relay.AllocationId);
+            network.GetComponent<UnityTransport>().SetRelayServerData(relay.ToRelayServerData(RelayProtocol.DTLS));
+            guests.Clear();
+            IsLocked = false;
+            network.ConnectionApprovalCallback = LetIn;
+            if (!network.StartHost()) throw new InvalidOperationException("The network did not start.");
+        }
 
+        private async Task ConnectAsync(NetworkManager network, string code)
+        {
+            JoinAllocation relay = await RelayService.Instance.JoinAllocationAsync(code);
+            Code = code;
+            network.GetComponent<UnityTransport>().SetRelayServerData(relay.ToRelayServerData(RelayProtocol.DTLS));
+            if (!network.StartClient()) throw new InvalidOperationException("The network did not start.");
+        }
+
+        // The others' characters arrive together with this device's own one, so nobody is missing afterwards
+        private async Task WaitUntilInsideAsync(NetworkManager network)
+        {
+            float deadline = Time.realtimeSinceStartup + JoinTimeoutSeconds;
+            while (!network.IsConnectedClient || OnlinePlayer.Local == null)
+            {
+                if (!network.IsListening) throw new RefusedException(network.DisconnectReason);
+                if (Time.realtimeSinceStartup > deadline) throw new TimeoutException("The host did not answer.");
+                await Awaitable.NextFrameAsync(destroyCancellationToken);
+            }
+        }
+
+        /// <summary>Host only: who is behind a connection that was let in.</summary>
+        public RoomGuest GuestOf(ulong clientId) => guests[clientId];
+
+        private void LetIn(NetworkManager.ConnectionApprovalRequest request, NetworkManager.ConnectionApprovalResponse response)
+        {
+            RoomGuest guest = ReadGuest(request.Payload);
+            string refusal = RefusalFor(guest);
+            if (refusal.Length > 0)
+            {
+                response.Reason = refusal;
+                return;
+            }
+            guests[request.ClientNetworkId] = guest;
+            response.Approved = true;
+            response.CreatePlayerObject = true;
+        }
+
+        private static RoomGuest ReadGuest(byte[] payload)
+        {
+            try
+            {
+                RoomGuest guest = JsonUtility.FromJson<RoomGuest>(Encoding.UTF8.GetString(payload));
+                guest.name = CleanName(guest.name);
+                if (guest.name.Length == 0) guest.name = "لاعب";
+                bool isAccount = !string.IsNullOrEmpty(guest.account) && Encoding.UTF8.GetByteCount(guest.account) <= MaxAccountBytes;
+                return isAccount ? guest : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private string RefusalFor(RoomGuest guest)
+        {
+            NetworkManager network = NetworkManager.Singleton;
+            // Whoever has left since gave up their place
+            foreach (ulong client in guests.Keys.ToList())
+            {
+                if (!network.ConnectedClients.ContainsKey(client) && !network.PendingClients.ContainsKey(client)) guests.Remove(client);
+            }
+
+            if (guest == null || guest.fingerprint != GameManager.Instance.World.Fingerprint) return RefusedVersion;
+            if (IsLocked) return RefusedLocked;
+            if (guests.Count >= PCPanicConfig.MaxPlayers) return RefusedFull;
+            // Chat bans and voices go by account, so each one can only be here once
+            if (guests.Values.Any(g => g.account == guest.account)) return RefusedTwice;
+            return "";
+        }
+
+        private void Attach()
+        {
+            NetworkManager.Singleton.OnClientStopped += HandleNetworkStopped;
             // An unfocused window must keep answering, or the player is dropped
             runInBackgroundBefore = Application.runInBackground;
             Application.runInBackground = true;
@@ -189,24 +247,13 @@ namespace PCLockdown.Online
 
         private void Detach()
         {
-            if (session == null) return;
-            session.Changed -= RefreshMembers;
-            session.Deleted -= HandleRoomDeleted;
-            session.SessionHostChanged -= HandleHostChanged;
-            session.RemovedFromSession -= HandleConnectionLost;
             if (NetworkManager.Singleton != null) NetworkManager.Singleton.OnClientStopped -= HandleNetworkStopped;
-            OnlinePlayer.OnPlayersChanged -= RefreshMembers;
-            session = null;
             Application.runInBackground = runInBackgroundBefore;
         }
 
-        private void HandleRoomDeleted() => _ = CloseAsync("الهوست قفل الغرفة.");
-        private void HandleHostChanged(string newHostId) => _ = CloseAsync("الهوست طلع، وانتهت الغرفة.");
-        private void HandleConnectionLost() => HandleNetworkStopped(IsHost);
-
         private void HandleNetworkStopped(bool wasHost)
         {
-            // Players lose the connection before they hear that the host closed the room, so both look the same here
+            // A lost connection and a closed room look the same from here
             _ = CloseAsync(wasHost ? "انقطع اتصالك، وانتهت الغرفة." : "الهوست قفل الغرفة أو انقطع الاتصال.");
         }
 
@@ -214,73 +261,18 @@ namespace PCLockdown.Online
         {
             if (State != RoomState.InRoom) return;
 
-            ISession closing = session;
             State = RoomState.Leaving;
             Detach();
-            members.Clear();
             OnRoomClosed?.Invoke(message);
-
-            try
-            {
-                if (closing.State == SessionState.Connected)
-                {
-                    // Whoever is host now also removes the room, so its code stops working
-                    if (closing.IsHost) await closing.AsHost().DeleteAsync();
-                    else await closing.LeaveAsync();
-                }
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"[RoomService] The room was not left cleanly: {e.Message}");
-            }
-
-            if (this == null) return;
-            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening) NetworkManager.Singleton.Shutdown();
+            await StopAsync(NetworkManager.Singleton);
             State = RoomState.Offline;
         }
 
-        private void RefreshMembers()
+        private static async Task StopAsync(NetworkManager network)
         {
-            if (session == null) return;
-            members.Clear();
-            // Same order on every device: the host opened the room, so they are always first
-            foreach (IReadOnlyPlayer player in session.Players.OrderBy(p => p.Id != session.Host).ThenBy(p => p.Joined).ThenBy(p => p.Id, StringComparer.Ordinal))
-            {
-                string sentName = player.Properties.TryGetValue(NameProperty, out PlayerProperty property) ? property.Value : "";
-                string shownName = CleanName(sentName);
-                members.Add(new RoomMember
-                {
-                    id = player.Id,
-                    name = shownName.Length > 0 ? shownName : $"لاعب {members.Count + 1}",
-                    isHost = player.Id == session.Host,
-                    isLocal = player.Id == session.CurrentPlayer?.Id,
-                    avatar = OnlinePlayer.FindMember(player.Id)
-                });
-            }
-            OnMembersChanged?.Invoke();
-            if (!IsListComplete && !isReloading) _ = ReloadAsync();
-        }
-
-        /// <summary>Whether the list matches the players who are really connected.</summary>
-        public bool IsListComplete => members.Count == OnlinePlayer.Spawned.Count && members.TrueForAll(m => m.avatar != null);
-
-        // The package loses a player from its own list when several join at the same moment, and never notices.
-        // It is also incomplete for a moment whenever someone comes or goes, so it gets some time first.
-        private async Task ReloadAsync()
-        {
-            isReloading = true;
-            ISession current = session;
-            try
-            {
-                await Task.Delay(ReloadDelayMs);
-                if (session == current && !IsListComplete) await current.RefreshAsync();
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"[RoomService] Could not reload who is in the room: {e.Message}");
-            }
-            isReloading = false;
-            if (this != null) RefreshMembers();
+            if (network == null) return;
+            network.Shutdown();
+            while (network != null && (network.IsListening || network.ShutdownInProgress)) await Awaitable.NextFrameAsync();
         }
 
         public static string CleanName(string input) => CleanText(input, MaxNameLength);
@@ -312,14 +304,27 @@ namespace PCLockdown.Online
 
         private static string Describe(Exception error)
         {
-            if (error is SessionException sessionError)
+            if (error is RefusedException)
             {
-                // A code with the wrong length or letters is refused before it is looked up
-                bool badCode = sessionError.Message.IndexOf("session code", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (badCode || sessionError.Error == SessionError.SessionNotFound) return "ما فيه غرفة بهذا الكود.";
-                if (sessionError.Error == SessionError.RateLimitExceeded) return "محاولات كثيرة، انتظر شوي وجرّب.";
-                if (sessionError.Message.IndexOf("locked", StringComparison.OrdinalIgnoreCase) >= 0) return "المباراة بدأت. انتظر لين تخلص.";
-                if (sessionError.Message.IndexOf("full", StringComparison.OrdinalIgnoreCase) >= 0) return "الغرفة مليانة.";
+                switch (error.Message)
+                {
+                    case RefusedVersion: return "نسخة اللعبة عندك تختلف عن نسخة الهوست.";
+                    case RefusedLocked: return "المباراة بدأت. انتظر لين تخلص.";
+                    case RefusedFull: return "الغرفة مليانة.";
+                    case RefusedTwice: return "أنت موجود في الغرفة من قبل. انتظر نص دقيقة وجرّب.";
+                    // Very different versions cannot even talk to each other
+                    default: return "ما قدرت تدخل الغرفة. تأكد إن نسختكم من اللعبة نفسها وجرّب مرة ثانية.";
+                }
+            }
+            if (error is RelayServiceException relayError)
+            {
+                switch (relayError.Reason)
+                {
+                    case RelayExceptionReason.JoinCodeNotFound:
+                    case RelayExceptionReason.InvalidRequest:
+                    case RelayExceptionReason.InvalidArgument: return "ما فيه غرفة بهذا الكود.";
+                    case RelayExceptionReason.RateLimited: return "محاولات كثيرة، انتظر شوي وجرّب.";
+                }
             }
             if (Application.internetReachability == NetworkReachability.NotReachable) return "ما فيه إنترنت.";
             return "تعذّر الاتصال. تأكد من الكود والإنترنت وجرّب مرة ثانية.";

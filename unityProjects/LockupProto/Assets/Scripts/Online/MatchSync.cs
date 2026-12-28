@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Unity.Collections;
@@ -32,7 +33,7 @@ namespace PCLockdown.Online
         private NetworkList<MatchPlayer> roster;
         private readonly NetworkVariable<MatchStatus> status = new NetworkVariable<MatchStatus>();
         private readonly NetworkVariable<FixedString512Bytes> result = new NetworkVariable<FixedString512Bytes>();
-        private readonly NetworkVariable<int> hostFingerprint = new NetworkVariable<int>();
+        private readonly NetworkVariable<FixedString64Bytes> voiceChannel = new NetworkVariable<FixedString64Bytes>();
 
         // Host: tasks being worked on, by player slot
         private readonly Dictionary<int, TimedTask> timedTasks = new Dictionary<int, TimedTask>();
@@ -52,6 +53,8 @@ namespace PCLockdown.Online
         private static PlayerInteractor LocalInteractor => CrewLineup.Instance.LocalInteractor;
 
         public static MatchSync Instance { get; private set; }
+        /// <summary>Where this room talks. Only those who were let in ever get to know it.</summary>
+        public string VoiceChannel { get; private set; }
 
         private void Awake()
         {
@@ -66,7 +69,7 @@ namespace PCLockdown.Online
             shownParts = new PartState?[World.PartCount];
             if (IsServer)
             {
-                hostFingerprint.Value = World.Fingerprint;
+                voiceChannel.Value = new FixedString64Bytes(Guid.NewGuid().ToString("N"));
                 for (int i = 0; i < World.PartCount; i++) parts.Add(World.Capture(i, SlotHolding));
                 for (int i = 0; i < TaskManager.Instance.Tasks.Count; i++) taskPercents.Add(TaskManager.Instance.PercentAt(i));
             }
@@ -74,6 +77,7 @@ namespace PCLockdown.Online
             {
                 roster.OnListChanged += HandleRosterChanged;
             }
+            VoiceChannel = voiceChannel.Value.ToString();
         }
 
         public override void OnNetworkDespawn()
@@ -381,12 +385,6 @@ namespace PCLockdown.Online
 
         private void ShowMatch()
         {
-            if (hostFingerprint.Value != World.Fingerprint)
-            {
-                RoomService.Instance.LeaveBecause("نسخة اللعبة عندك تختلف عن نسخة الهوست.");
-                return;
-            }
-
             MatchStatus now = status.Value;
             OnlinePlayer me = OnlinePlayer.Local;
             if (me == null) return;
@@ -399,7 +397,7 @@ namespace PCLockdown.Online
             {
                 shownMatch = now.matchId;
                 Game.ResetWorld();
-                System.Array.Clear(shownParts, 0, shownParts.Length);
+                Array.Clear(shownParts, 0, shownParts.Length);
             }
             if (isMatch && (isNewMatch || rosterChanged || !me.Secret.Equals(shownSecret))) ShowRoster(me.Secret);
 

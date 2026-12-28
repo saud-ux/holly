@@ -40,7 +40,7 @@ namespace PCLockdown.Core
         private void Update()
         {
             GameManager gm = GameManager.Instance;
-            voice.Enter(gm.IsOnline ? RoomService.Instance.Id : "");
+            voice.Enter(gm.IsOnline && MatchSync.Instance != null ? MatchSync.Instance.VoiceChannel : "");
             voice.Volume = PCPanicConfig.MasterVolume;
             voice.Tick();
 
