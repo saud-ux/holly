@@ -30,6 +30,8 @@
 .env.*
 *.keystore
 *.jks
+# Vivox voice settings. Unity downloads them again from the dashboard, and Test Mode would save a secret key here.
+**/ProjectSettings/Packages/com.unity.services.vivox/
 
 # OS
 .DS_Store
