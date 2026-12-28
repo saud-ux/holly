@@ -62,6 +62,8 @@ namespace PCLockdown.EditorTools
             Material m = Mat(name, baseCol, smooth, 0.05f);
             m.EnableKeyword("_EMISSION");
             if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", glow);
+            // URP turns _EMISSION off when a scene loads unless this flag is set
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeDirectEmission;
             return m;
         }
 
