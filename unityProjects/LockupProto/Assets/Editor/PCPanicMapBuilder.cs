@@ -210,7 +210,7 @@ namespace PCLockdown.EditorTools
             SetRef(sb, "offlineLight", brkOff);
 
             // =========================================================================
-            // ROOM 4: SETUP & OS ROOM (غرفة السيت أب وتثبيت النظام) — White Case + Orange KB + Mouse + Monitor!
+            // ROOM 4: SETUP & OS ROOM (غرفة السيت أب وتثبيت النظام) — White Case + Keyboard + Mouse + Monitor
             // =========================================================================
             GameObject rSetup = new GameObject("Room_04_Setup_OS");
             rSetup.transform.SetParent(station.transform);
@@ -248,8 +248,8 @@ namespace PCLockdown.EditorTools
             PlaceGLBOrFallback("Assets/Models/Furniture/drip-coffee-maker.glb", "Cafe_Coffee", rCafe.transform, new Vector3(-2.5f, 0.92f, -15.2f), 0.45f, Quaternion.identity, matMetal);
             Box("Cafe_Counter", rCafe.transform, new Vector3(-2.5f, 0.45f, -15.2f), new Vector3(3.4f, 0.9f, 1.0f), matWoodDark);
             // Setup peripheral pickups (Task 3)
-            PCPartModelFactory.BuildPart(PCPartType.Keyboard, rCafe.transform, new Vector3(-1.4f, 0.92f, -15.0f), 1.3f, true);
-            PCPartModelFactory.BuildPart(PCPartType.Mouse, rCafe.transform, new Vector3(-0.7f, 0.92f, -15.0f), 1.5f, true);
+            PCPartModelFactory.BuildPart(PCPartType.Keyboard, rCafe.transform, new Vector3(-1.65f, 0.92f, -15.0f), 1.3f, true);
+            PCPartModelFactory.BuildPart(PCPartType.Mouse, rCafe.transform, new Vector3(-1.0f, 0.92f, -15.0f), 1.5f, true);
             PCPartModelFactory.BuildPart(PCPartType.Monitor, rCafe.transform, new Vector3(-3.6f, 0.92f, -15.0f), 1.1f, true);
 
             // =========================================================================
