@@ -293,12 +293,15 @@ namespace PCLockdown.UI
 
             // Top-left status bar
             GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.86f);
-            GUI.Box(new Rect(14, 14, 330, 112), "", boxStyle);
+            GUI.Box(new Rect(14, 14, 330, 156), "", boxStyle);
             GUI.color = Color.white;
-            GUI.Label(new Rect(28, 22, 300, 24), $"{PCPanicConfig.GameTitle}  •  {roleStr}", headerStyle);
-            GUI.Label(new Rect(28, 48, 300, 22), $"Time: {min:00}:{sec:00}   |   Alive: {aliveCount}/{gm.MaxPlayers}", bodyStyle);
-            GUI.Label(new Rect(28, 70, 300, 22), $"Power: {(gm.PowerOnline ? "ONLINE" : "OFFLINE (Fix Breaker!)")}   |   Mic: {Mathf.RoundToInt(PCPanicConfig.ProximityVoiceMeters)}m", bodyStyle);
-            GUI.Label(new Rect(28, 92, 300, 22), "WASD Move • RMB Look • [V] Cam • [E] Use • [Q] Drop", bodyStyle);
+            GUI.Label(new Rect(28, 22, 300, 26), PCPanicConfig.GameTitle, headerStyle);
+            GUI.color = gm.LocalPlayer != null && gm.LocalPlayer.role == PlayerRole.Impostor ? new Color(1f, 0.45f, 0.40f) : new Color(0.50f, 1f, 0.62f);
+            GUI.Label(new Rect(28, 48, 300, 22), $"Role: {roleStr}", bodyStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(28, 70, 300, 22), $"Time: {min:00}:{sec:00}   |   Alive: {aliveCount}/{gm.MaxPlayers}", bodyStyle);
+            GUI.Label(new Rect(28, 92, 300, 22), $"Power: {(gm.PowerOnline ? "ONLINE" : "OFFLINE (Fix Breaker!)")}   |   Mic: {Mathf.RoundToInt(PCPanicConfig.ProximityVoiceMeters)}m", bodyStyle);
+            GUI.Label(new Rect(28, 114, 300, 42), "WASD Move • RMB Look • [V] Cam • [E] Use • [Q] Drop", bodyStyle);
 
             // Top-right 12 tasks tracker
             if (TaskManager.Instance != null)

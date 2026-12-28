@@ -12,6 +12,10 @@ namespace PCLockdown.PCBuilding
         [SerializeField] private PCPartData partData;
         [SerializeField] private bool isFaulty = false;
 
+        // Held items sit low and to the right, shrunk to fit, so they don't cover the first-person view
+        private static readonly Vector3 HeldOffset = new Vector3(0.30f, 0.12f, 0.35f);
+        private const float MaxHeldSize = 0.28f;
+
         private Rigidbody rb;
         private Collider col;
         private bool isHeld = false;
@@ -23,6 +27,7 @@ namespace PCLockdown.PCBuilding
         private Vector3 homePosition;
         private Quaternion homeRotation;
         private Vector3 homeScale;
+        private float homeSize;
         private bool homeKinematic;
         private bool homeFaulty;
 
@@ -47,6 +52,7 @@ namespace PCLockdown.PCBuilding
             homePosition = transform.position;
             homeRotation = transform.rotation;
             homeScale = transform.localScale;
+            homeSize = MeasureLargestSide();
             homeKinematic = rb != null && rb.isKinematic;
             homeFaulty = isFaulty;
             GameManager.OnMatchReset += ResetToStart;
@@ -55,6 +61,15 @@ namespace PCLockdown.PCBuilding
         private void OnDestroy()
         {
             GameManager.OnMatchReset -= ResetToStart;
+        }
+
+        private float MeasureLargestSide()
+        {
+            Renderer[] renderers = GetComponentsInChildren<Renderer>();
+            if (renderers.Length == 0) return 0f;
+            Bounds bounds = renderers[0].bounds;
+            foreach (Renderer r in renderers) bounds.Encapsulate(r.bounds);
+            return Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
         }
 
         /// <summary>Puts the part back where the scene placed it, repaired and free. Completed PCs are removed.</summary>
@@ -124,8 +139,9 @@ namespace PCLockdown.PCBuilding
             if (col != null) col.enabled = false;
 
             transform.SetParent(hand);
-            transform.localPosition = Vector3.zero;
+            transform.localPosition = HeldOffset;
             transform.localRotation = Quaternion.identity;
+            transform.localScale = homeSize > MaxHeldSize ? homeScale * (MaxHeldSize / homeSize) : homeScale;
         }
 
         public void OnDropped(Vector3 worldPosition)
@@ -133,6 +149,7 @@ namespace PCLockdown.PCBuilding
             isHeld = false;
             isInstalled = false;
             transform.SetParent(null);
+            transform.localScale = homeScale;
             transform.position = worldPosition;
 
             if (col != null) col.enabled = true;
@@ -144,6 +161,7 @@ namespace PCLockdown.PCBuilding
             isHeld = false;
             isInstalled = true;
             transform.SetParent(slotTransform);
+            transform.localScale = homeScale;
             transform.localPosition = Vector3.zero;
             transform.localRotation = Quaternion.identity;
 
