@@ -78,6 +78,8 @@ namespace PCLockdown.Online
         public byte voiceMeters;
         /// <summary>What everyone wears, as picked by the host.</summary>
         public CrewTheme crewTheme;
+        /// <summary>What kind of figures everyone is, as picked by the host.</summary>
+        public CrewStyle crewStyle;
         /// <summary>One bit per server rack that has received its PC.</summary>
         public uint filledRacks;
 
@@ -92,6 +94,7 @@ namespace PCLockdown.Online
             serializer.SerializeValue(ref impostorCount);
             serializer.SerializeValue(ref voiceMeters);
             serializer.SerializeValue(ref crewTheme);
+            serializer.SerializeValue(ref crewStyle);
             serializer.SerializeValue(ref filledRacks);
         }
 
@@ -99,7 +102,7 @@ namespace PCLockdown.Online
         {
             return matchId == other.matchId && phase == other.phase && powerOnline == other.powerOnline && endsAt.Equals(other.endsAt)
                 && meetingClockEndsAt.Equals(other.meetingClockEndsAt) && deliveredPCs == other.deliveredPCs && impostorCount == other.impostorCount && voiceMeters == other.voiceMeters
-                && crewTheme == other.crewTheme && filledRacks == other.filledRacks;
+                && crewTheme == other.crewTheme && crewStyle == other.crewStyle && filledRacks == other.filledRacks;
         }
     }
 

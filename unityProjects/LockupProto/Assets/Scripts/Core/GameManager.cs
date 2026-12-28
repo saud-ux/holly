@@ -56,6 +56,7 @@ namespace PCLockdown.Core
         private int skipVotes;
         private float hostVoiceMeters = PCPanicConfig.ProximityVoiceMeters;
         private CrewTheme hostCrewTheme;
+        private CrewStyle hostCrewStyle;
 
         public int MaxPlayers => maxPlayers;
         public int ImpostorCount => impostorCount;
@@ -80,6 +81,9 @@ namespace PCLockdown.Core
 
         /// <summary>What the crew wears. The host decides for the whole room.</summary>
         public CrewTheme CrewTheme => IsAuthority ? PCPanicConfig.HostCrewTheme : hostCrewTheme;
+
+        /// <summary>What kind of figures the crew are. The host decides for the whole room.</summary>
+        public CrewStyle CrewStyle => IsAuthority ? PCPanicConfig.HostCrewStyle : hostCrewStyle;
 
         public float MeetingTimer => meetingTimer;
         public float MeetingCooldown => meetingCooldown;
@@ -245,6 +249,7 @@ namespace PCLockdown.Core
             impostorCount = status.impostorCount;
             hostVoiceMeters = Mathf.Max(PCPanicConfig.MinVoiceMeters, status.voiceMeters);
             hostCrewTheme = status.crewTheme;
+            hostCrewStyle = status.crewStyle;
             deliveredPCs = status.deliveredPCs;
             remainingTime = secondsLeft;
             bool isMeeting = status.phase == GamePhase.Meeting;

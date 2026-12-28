@@ -145,7 +145,8 @@ namespace PCLockdown.Online
                 deliveredPCs = (byte)Game.DeliveredPCs,
                 impostorCount = (byte)Game.ImpostorCount,
                 voiceMeters = (byte)Game.VoiceMeters,
-                crewTheme = Game.CrewTheme
+                crewTheme = Game.CrewTheme,
+                crewStyle = Game.CrewStyle
             };
             for (int i = 0; i < World.Racks.Count; i++)
             {
