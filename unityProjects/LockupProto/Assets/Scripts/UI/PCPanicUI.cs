@@ -7,6 +7,7 @@ using PCLockdown.Environment;
 using PCLockdown.Gameplay;
 using PCLockdown.Moderation;
 using PCLockdown.Online;
+using GUI = PCLockdown.UI.ArabicGUI;
 
 namespace PCLockdown.UI
 {
@@ -220,7 +221,7 @@ namespace PCLockdown.UI
             if (stylesReady) return;
             stylesReady = true;
 
-            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 42, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 36, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, wordWrap = false };
             titleStyle.normal.textColor = new Color(0.92f, 0.97f, 1f);
 
             headerStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold };
@@ -405,7 +406,7 @@ namespace PCLockdown.UI
                 GUI.Label(tag, player.displayName, nameTagStyle);
                 if (ProximityVoiceManager.Instance.IsSpeaking(player))
                 {
-                    float width = nameTagStyle.CalcSize(new GUIContent(player.displayName)).x;
+                    float width = GUI.WidthOf(player.displayName, nameTagStyle);
                     GUI.color = SpeakingColor;
                     GUI.DrawTexture(new Rect(tag.center.x - width * 0.5f, tag.yMax, width, 3), Texture2D.whiteTexture);
                 }
@@ -708,13 +709,13 @@ namespace PCLockdown.UI
             GUI.Box(view, "");
             float textWidth = view.width - 60;
             float height = 6;
-            foreach (ChatLine line in chatLines) height += bodyStyle.CalcHeight(new GUIContent(line.text), textWidth);
+            foreach (ChatLine line in chatLines) height += GUI.HeightOf(line.text, bodyStyle, textWidth);
 
             chatScroll = GUI.BeginScrollView(view, chatScroll, new Rect(0, 0, view.width - 20, height));
             float y = 3;
             foreach (ChatLine line in chatLines)
             {
-                float lineHeight = bodyStyle.CalcHeight(new GUIContent(line.text), textWidth);
+                float lineHeight = GUI.HeightOf(line.text, bodyStyle, textWidth);
                 GUI.color = line.color;
                 GUI.DrawTexture(new Rect(8, y + 5, 10, 10), Texture2D.whiteTexture);
                 GUI.color = Color.white;
