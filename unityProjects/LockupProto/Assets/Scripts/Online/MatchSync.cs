@@ -19,6 +19,7 @@ namespace PCLockdown.Online
         // The host sees other players slightly late, so they may have come closer than it knows
         private const float LatencyReach = 2f;
         private const double ClockTolerance = 0.25;
+        private const float ChatInterval = 0.5f;
 
         private class TimedTask
         {
@@ -35,6 +36,8 @@ namespace PCLockdown.Online
 
         // Host: tasks being worked on, by player slot
         private readonly Dictionary<int, TimedTask> timedTasks = new Dictionary<int, TimedTask>();
+        // Host: when each player may write in the chat again, by player slot
+        private readonly Dictionary<int, float> nextChatAt = new Dictionary<int, float>();
         private float nextPublish;
         private int matchId;
 
@@ -66,7 +69,6 @@ namespace PCLockdown.Online
                 hostFingerprint.Value = World.Fingerprint;
                 for (int i = 0; i < World.PartCount; i++) parts.Add(World.Capture(i, SlotHolding));
                 for (int i = 0; i < TaskManager.Instance.Tasks.Count; i++) taskPercents.Add(TaskManager.Instance.PercentAt(i));
-                Game.OnNotice += SendNotice;
             }
             else
             {
@@ -76,7 +78,6 @@ namespace PCLockdown.Online
 
         public override void OnNetworkDespawn()
         {
-            if (Game != null) Game.OnNotice -= SendNotice;
             roster.OnListChanged -= HandleRosterChanged;
             if (Instance == this) Instance = null;
         }
@@ -122,7 +123,8 @@ namespace PCLockdown.Online
                 clientId = player.clientId,
                 name = new FixedString64Bytes(player.displayName),
                 character = (byte)avatar.Character,
-                isAlive = player.isAlive
+                isAlive = player.isAlive,
+                hasVoted = player.hasVoted
             };
         }
 
@@ -133,12 +135,12 @@ namespace PCLockdown.Online
                 matchId = matchId,
                 phase = Game.CurrentPhase,
                 powerOnline = Game.PowerOnline,
-                endsAt = status.Value.endsAt,
+                // The clock stands still during a meeting
+                endsAt = Game.CurrentPhase == GamePhase.Playing ? EndTime(Game.RemainingTime, status.Value.endsAt) : status.Value.endsAt,
+                meetingClockEndsAt = EndTime(Game.CurrentPhase == GamePhase.Meeting ? Game.MeetingTimer : Game.MeetingCooldown, status.Value.meetingClockEndsAt),
                 deliveredPCs = (byte)Game.DeliveredPCs,
                 impostorCount = (byte)Game.ImpostorCount
             };
-            double endsAt = NetworkManager.ServerTime.Time + Game.RemainingTime;
-            if (now.phase == GamePhase.Playing && System.Math.Abs(endsAt - now.endsAt) > ClockTolerance) now.endsAt = endsAt;
             for (int i = 0; i < World.Racks.Count; i++)
             {
                 if (World.Racks[i].HasDeliveredPC) now.filledRacks |= 1u << i;
@@ -160,13 +162,23 @@ namespace PCLockdown.Online
                 for (int slot = 0; slot < roster.Count; slot++)
                 {
                     MatchPlayer player = roster[slot];
-                    if (player.isAlive == Game.Players[slot].isAlive) continue;
-                    player.isAlive = Game.Players[slot].isAlive;
+                    PlayerSlotInfo current = Game.Players[slot];
+                    if (player.isAlive == current.isAlive && player.hasVoted == current.hasVoted) continue;
+                    player.isAlive = current.isAlive;
+                    player.hasVoted = current.hasVoted;
                     roster[slot] = player;
                 }
                 PublishSecrets();
             }
             status.Value = now;
+        }
+
+        /// <summary>Turns a countdown into the server time it ends at, keeping the sent value while it is still right.</summary>
+        private double EndTime(float secondsLeft, double sent)
+        {
+            if (secondsLeft <= 0f) return 0;
+            double endsAt = NetworkManager.ServerTime.Time + secondsLeft;
+            return System.Math.Abs(endsAt - sent) > ClockTolerance ? endsAt : sent;
         }
 
         private void PublishSecrets()
@@ -255,10 +267,8 @@ namespace PCLockdown.Online
             }
         }
 
-        private void SendNotice(string message)
-        {
-            if (Game.IsOnline) NoticeRpc(new FixedString512Bytes(message), RpcTarget.NotServer);
-        }
+        public void SendNotice(string message) => NoticeRpc(new FixedString512Bytes(message), RpcTarget.NotServer);
+        public void SendChat(int slot, string message) => ChatRpc((byte)slot, new FixedString512Bytes(message));
 
         /// <summary>Finds who sent a request, if they may act in the match now.</summary>
         private bool TryGetSender(RpcParams request, out PlayerInteractor sender)
@@ -296,6 +306,13 @@ namespace PCLockdown.Online
             CancelTimedTaskRpc();
         }
 
+        public void RequestVote(int targetSlot) => CastVoteRpc((sbyte)targetSlot);
+
+        public void RequestChat(string message)
+        {
+            PostChatRpc(new FixedString512Bytes(RoomService.CleanText(message, GameManager.MaxChatLength)));
+        }
+
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         private void InteractRpc(byte index, RpcParams request = default)
         {
@@ -322,16 +339,41 @@ namespace PCLockdown.Online
             timedTasks.Remove(SlotOf(request.Receive.SenderClientId));
         }
 
-        [Rpc(SendTo.SpecifiedInParams)]
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        private void CastVoteRpc(sbyte targetSlot, RpcParams request = default)
+        {
+            Game.CastVote(SlotOf(request.Receive.SenderClientId), targetSlot);
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        private void PostChatRpc(FixedString512Bytes message, RpcParams request = default)
+        {
+            ulong writer = request.Receive.SenderClientId;
+            int slot = SlotOf(writer);
+            if (nextChatAt.TryGetValue(slot, out float allowedAt) && Time.time < allowedAt) return;
+            nextChatAt[slot] = Time.time + ChatInterval;
+            string refusal = Game.PostChat(slot, message.ToString());
+            if (refusal.Length > 0) NoticeRpc(new FixedString512Bytes(refusal), RpcTarget.Single(writer, RpcTargetUse.Temp));
+        }
+
+        // ---------------------------------------------------------------- Messages only the host may send
+
+        [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
         private void TimerStartedRpc(byte stationIndex, RpcParams player)
         {
             if (World.InteractableAt(stationIndex) is TaskStation station) station.ShowTimer();
         }
 
-        [Rpc(SendTo.SpecifiedInParams)]
+        [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
         private void NoticeRpc(FixedString512Bytes message, RpcParams players)
         {
             Game.ShowNotice(message.ToString());
+        }
+
+        [Rpc(SendTo.NotServer, InvokePermission = RpcInvokePermission.Server)]
+        private void ChatRpc(byte slot, FixedString512Bytes message)
+        {
+            Game.ShowChat(slot, message.ToString());
         }
 
         // ---------------------------------------------------------------- The other devices
@@ -368,9 +410,10 @@ namespace PCLockdown.Online
                 if (World.Racks[i].HasDeliveredPC != filled) World.Racks[i].ShowDelivered(filled);
             }
 
-            float secondsLeft = Mathf.Max(0f, (float)(now.endsAt - NetworkManager.ServerTime.Time));
-            Game.ShowOnlineMatch(now, secondsLeft, result.Value.ToString());
+            Game.ShowOnlineMatch(now, SecondsUntil(now.endsAt), SecondsUntil(now.meetingClockEndsAt), result.Value.ToString());
         }
+
+        private float SecondsUntil(double serverTime) => Mathf.Max(0f, (float)(serverTime - NetworkManager.ServerTime.Time));
 
         private void ShowRoster(PlayerSecret secret)
         {
@@ -390,6 +433,7 @@ namespace PCLockdown.Online
                     colorNameAr = PCPanicConfig.CrewPalette16[player.character].nameAr,
                     outfitColor = PCPanicConfig.CrewPalette16[player.character].color,
                     isAlive = player.isAlive,
+                    hasVoted = player.hasVoted,
                     isLocalPlayer = isMe,
                     role = isMe ? secret.role : isKnownImpostor ? PlayerRole.Impostor : PlayerRole.Technician
                 });

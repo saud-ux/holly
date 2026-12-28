@@ -88,13 +88,17 @@ namespace PCLockdown.Core
 
         private void Update()
         {
-            if (remoteSlot >= 0) return;
+            if (remoteSlot >= 0)
+            {
+                if (Player is { isAlive: false }) DropHeldItem();
+                return;
+            }
             GameManager gm = GameManager.Instance;
             if (gm != null && (gm.CurrentPhase != GamePhase.Playing || gm.IsLocalPlayerEjected))
             {
                 closestInteractable = null;
                 blockedReason = "";
-                if (gm.IsLocalPlayerEjected) DropHeldItem();
+                if (gm.IsLocalPlayerEjected && gm.IsAuthority) DropHeldItem();
                 return;
             }
 

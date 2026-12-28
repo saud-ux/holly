@@ -21,12 +21,17 @@ namespace PCLockdown.UI
         [Header("Scene Links")]
         [SerializeField] private PlayerController localPlayer;
         [SerializeField] private PlayerInteractor localInteractor;
-        [SerializeField] private ChatModerationGuard chatGuard;
         [SerializeField] private Transform lobbySpawnAnchor;
         [SerializeField] private Transform matchSpawnAnchor;
 
         private enum SubPanel { None, ServerList, PrivateRoom, Settings, AdminBans }
         private enum SettingsTab { Controls, Graphics, AudioMic }
+
+        private struct ChatLine
+        {
+            public string text;
+            public Color color;
+        }
 
         private SubPanel activeSub = SubPanel.None;
         private SettingsTab activeSettingsTab = SettingsTab.AudioMic;
@@ -36,14 +41,17 @@ namespace PCLockdown.UI
         private TaskStation activeTimedTask;
         private float timedElapsed = 0f;
 
-        // Chat & Admin Ban state
+        // Meeting state
+        private const string ChatField = "MeetingChat";
+        private const float ChatInterval = 1f;
+        private const int MaxChatLines = 60;
+        private readonly List<ChatLine> chatLines = new List<ChatLine>();
+        private Vector2 chatScroll;
         private string chatInput = "";
-        private string banNameInput = "";
-        private string banReasonInput = "مخالفة قوانين الغرفة";
-        private readonly List<string> chatLog = new List<string>
-        {
-            "[System] مرحباً بكم في WHO BROKE IT? (16 لاعب) — ممنوع الشتم (حظر حساب قابل للإزالة من الهوست)."
-        };
+        private float nextChatAt = 0f;
+        private float voteSentUntil = 0f;
+
+        private Vector2 banScroll;
         private string joinCodeInput = "";
         private string playerNameInput = "";
         private string toastMsg = "";
@@ -59,11 +67,10 @@ namespace PCLockdown.UI
         private GUIStyle nameTagStyle;
         private bool stylesReady = false;
 
-        public void Configure(PlayerController pc, PlayerInteractor pi, ChatModerationGuard guard, Transform lobbyPt, Transform matchPt)
+        public void Configure(PlayerController pc, PlayerInteractor pi, Transform lobbyPt, Transform matchPt)
         {
             localPlayer = pc;
             localInteractor = pi;
-            chatGuard = guard;
             lobbySpawnAnchor = lobbyPt;
             matchSpawnAnchor = matchPt;
         }
@@ -71,33 +78,33 @@ namespace PCLockdown.UI
         private void OnEnable()
         {
             TaskStation.OnTimedTaskRequested += HandleTimedTask;
+            GameManager.OnMatchReset += ClearChat;
         }
 
         private void OnDisable()
         {
             TaskStation.OnTimedTaskRequested -= HandleTimedTask;
+            GameManager.OnMatchReset -= ClearChat;
             if (GameManager.Instance != null)
             {
                 GameManager.Instance.OnPhaseChanged -= HandlePhaseChanged;
                 GameManager.Instance.OnNotice -= ShowToast;
+                GameManager.Instance.OnChatMessage -= HandleChatMessage;
             }
         }
 
         private void Start()
         {
             playerNameInput = RoomService.SavedName;
-            if (chatGuard == null) chatGuard = Object.FindAnyObjectByType<ChatModerationGuard>();
-            if (chatGuard != null)
-            {
-                chatGuard.OnMessageApproved.AddListener(m => chatLog.Add($"[Chat] أنت: {m}"));
-                chatGuard.OnMessageBlocked.AddListener(err => { chatLog.Add($"[Moderation] {err}"); ShowToast(err); });
-            }
+            ClearChat();
             if (GameManager.Instance != null)
             {
                 GameManager.Instance.OnPhaseChanged -= HandlePhaseChanged;
                 GameManager.Instance.OnPhaseChanged += HandlePhaseChanged;
                 GameManager.Instance.OnNotice -= ShowToast;
                 GameManager.Instance.OnNotice += ShowToast;
+                GameManager.Instance.OnChatMessage -= HandleChatMessage;
+                GameManager.Instance.OnChatMessage += HandleChatMessage;
             }
         }
 
@@ -148,6 +155,7 @@ namespace PCLockdown.UI
             activeSub = SubPanel.None;
             activeTimedTask = null;
             showCameraOverlay = false;
+            chatInput = "";
 
             if (localPlayer != null)
             {
@@ -167,6 +175,25 @@ namespace PCLockdown.UI
         {
             toastMsg = msg;
             toastUntil = Time.time + 3.5f;
+        }
+
+        private void ClearChat()
+        {
+            chatLines.Clear();
+            AddChatLine("ممنوع الشتم: التحذير الثاني يحظرك من الشات.", Color.gray);
+        }
+
+        private void HandleChatMessage(PlayerSlotInfo writer, string message)
+        {
+            AddChatLine($"{writer.displayName}: {message}", writer.outfitColor);
+        }
+
+        private void AddChatLine(string text, Color color)
+        {
+            if (chatLines.Count == MaxChatLines) chatLines.RemoveAt(0);
+            chatLines.Add(new ChatLine { text = text, color = color });
+            // Past the end, so the newest line is in view
+            chatScroll.y = float.MaxValue;
         }
 
         private void InitStyles()
@@ -471,15 +498,21 @@ namespace PCLockdown.UI
                 showCameraOverlay = !showCameraOverlay;
             if (GUI.Button(new Rect(140, Screen.height - 52, 108, 36), "SETTINGS"))
                 activeSub = SubPanel.Settings;
-            if (GUI.Button(new Rect(256, Screen.height - 52, 126, 36), "ADMIN / BANS"))
+            // Only the host's bans count
+            if (gm.IsAuthority && GUI.Button(new Rect(256, Screen.height - 52, 126, 36), "ADMIN / BANS"))
                 activeSub = SubPanel.AdminBans;
 
             if (gm.IsLocalPlayerEjected)
             {
                 Rect er = new Rect(Screen.width * 0.5f - 210, Screen.height - 116, 420, 44);
                 GUI.Box(er, "أنت خارج الجولة — مشاهدة فقط", promptStyle);
-                if (GUI.Button(new Rect(390, Screen.height - 52, 140, 36), "LEAVE TO LOBBY"))
-                    gm.EnterLobby();
+                Rect lr = new Rect(gm.IsAuthority ? 390 : 256, Screen.height - 52, 140, 36);
+                if (!gm.IsOnline)
+                {
+                    if (GUI.Button(lr, "LEAVE TO LOBBY")) gm.EnterLobby();
+                }
+                // The room ends when its host goes, so an ejected host stays
+                else if (!gm.IsAuthority && GUI.Button(lr, "LEAVE ROOM")) _ = RoomService.Instance.LeaveRoomAsync();
             }
 
             // Context interaction prompt (e.g., "INSTALL GPU [E]" matching PDF Page 6)
@@ -528,11 +561,13 @@ namespace PCLockdown.UI
             var gm = GameManager.Instance;
             Rect r = new Rect(Screen.width * 0.5f - 460, Screen.height * 0.5f - 280, 920, 560);
             GUI.color = new Color(0.04f, 0.09f, 0.16f, 0.96f);
+            // Solid, so the chat can be read whatever is behind it
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
             GUI.Box(r, "", boxStyle);
             GUI.color = Color.white;
 
-            GUI.Label(new Rect(r.x + 24, r.y + 14, 600, 34), "EMERGENCY MEETING & VOTING (16 PLAYERS)", headerStyle);
-            GUI.Label(new Rect(r.x + 24, r.y + 44, 600, 22), "اختاري مشتبهاً للتصويت وطرده أو تخطي التصويت — المايك مفتوح للجميع أثناء الاجتماع.", bodyStyle);
+            GUI.Label(new Rect(r.x + 24, r.y + 14, 600, 34), "EMERGENCY MEETING & VOTING", headerStyle);
+            GUI.Label(new Rect(r.x + 24, r.y + 44, 600, 22), "صوّت على اللي تشك فيه، أو تخطَّ التصويت. الأكثر أصوات ينطرد، والتعادل ما يطرد أحد.", bodyStyle);
 
             int aliveVoters = 0;
             int votesIn = 0;
@@ -545,7 +580,8 @@ namespace PCLockdown.UI
             GUI.Label(new Rect(r.x + 640, r.y + 14, 260, 34), $"{Mathf.CeilToInt(gm.MeetingTimer)}s   |   {votesIn}/{aliveVoters} voted", headerStyle);
 
             PlayerSlotInfo me = gm.LocalPlayer;
-            bool canVote = me != null && me.isAlive && !me.hasVoted;
+            bool isInRound = me != null && me.isAlive;
+            bool canVote = isInRound && !me.hasVoted && Time.time >= voteSentUntil;
 
             // 16 player voting grid (4 columns x 4 rows)
             for (int i = 0; i < gm.Players.Count && i < 16; i++)
@@ -558,8 +594,9 @@ namespace PCLockdown.UI
 
                 GUI.color = p.isAlive ? p.outfitColor : Color.gray;
                 GUI.Box(new Rect(px, py, 208, 58), "");
-                GUI.color = Color.white;
+                GUI.color = IsFellowImpostor(gm, p) ? new Color(1f, 0.45f, 0.40f) : Color.white;
                 GUI.Label(new Rect(px + 8, py + 4, 192, 22), $"{(p.isAlive && p.hasVoted ? "✓ " : "")}{p.displayName} ({p.colorNameAr})", bodyStyle);
+                GUI.color = Color.white;
 
                 if (p.isAlive)
                 {
@@ -567,7 +604,7 @@ namespace PCLockdown.UI
                     if (GUI.Button(new Rect(px + 8, py + 28, 192, 24), "VOTE"))
                     {
                         canVote = false;
-                        gm.CastVote(me.slotIndex, p.slotIndex);
+                        Vote(gm, p.slotIndex);
                     }
                     GUI.enabled = true;
                 }
@@ -577,30 +614,70 @@ namespace PCLockdown.UI
                 }
             }
 
-            // Moderated Chat box (bottom of meeting modal)
             float cy = r.y + 362;
-            GUI.Box(new Rect(r.x + 24, cy, 620, 128), "");
-            int start = Mathf.Max(0, chatLog.Count - 5);
-            float ly = cy + 6;
-            for (int i = start; i < chatLog.Count; i++)
-            {
-                GUI.Label(new Rect(r.x + 34, ly, 600, 22), chatLog[i], bodyStyle);
-                ly += 22;
-            }
-            chatInput = GUI.TextField(new Rect(r.x + 24, cy + 136, 490, 34), chatInput);
-            if (GUI.Button(new Rect(r.x + 524, cy + 136, 120, 34), "SEND") && !string.IsNullOrWhiteSpace(chatInput))
-            {
-                if (chatGuard != null) chatGuard.ValidateAndSendMessage(chatInput);
-                else chatLog.Add($"[Chat] أنت: {chatInput}");
-                chatInput = "";
-            }
+            DrawChat(gm, new Rect(r.x + 24, cy, 620, 170), isInRound);
 
             GUI.enabled = canVote;
             if (GUI.Button(new Rect(r.x + 670, cy + 16, 222, 48), "SKIP VOTE", btnStyle))
-                gm.CastVote(me.slotIndex, GameManager.SkipVote);
+                Vote(gm, GameManager.SkipVote);
             GUI.enabled = true;
             if (!canVote)
-                GUI.Label(new Rect(r.x + 670, cy + 78, 222, 42), me != null && me.isAlive ? "تم تسجيل صوتك، بانتظار الباقين" : "أنت خارج الجولة", bodyStyle);
+                GUI.Label(new Rect(r.x + 670, cy + 78, 222, 42), isInRound ? "تم تسجيل صوتك، بانتظار الباقين" : "أنت خارج الجولة", bodyStyle);
+        }
+
+        private void Vote(GameManager gm, int targetSlot)
+        {
+            // The host's answer takes a moment. Until then the buttons stay off.
+            voteSentUntil = Time.time + 1.5f;
+            if (gm.IsAuthority) gm.CastVote(gm.LocalPlayer.slotIndex, targetSlot);
+            else MatchSync.Instance.RequestVote(targetSlot);
+        }
+
+        private void DrawChat(GameManager gm, Rect area, bool canWrite)
+        {
+            Rect view = new Rect(area.x, area.y, area.width, area.height - 42);
+            GUI.Box(view, "");
+            float textWidth = view.width - 60;
+            float height = 6;
+            foreach (ChatLine line in chatLines) height += bodyStyle.CalcHeight(new GUIContent(line.text), textWidth);
+
+            chatScroll = GUI.BeginScrollView(view, chatScroll, new Rect(0, 0, view.width - 20, height));
+            float y = 3;
+            foreach (ChatLine line in chatLines)
+            {
+                float lineHeight = bodyStyle.CalcHeight(new GUIContent(line.text), textWidth);
+                GUI.color = line.color;
+                GUI.DrawTexture(new Rect(8, y + 5, 10, 10), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.Label(new Rect(26, y, textWidth, lineHeight), line.text, bodyStyle);
+                y += lineHeight;
+            }
+            GUI.EndScrollView();
+
+            GUI.enabled = canWrite;
+            Event key = Event.current;
+            bool pressedEnter = key.type == EventType.KeyDown && (key.keyCode == KeyCode.Return || key.keyCode == KeyCode.KeypadEnter)
+                && GUI.GetNameOfFocusedControl() == ChatField;
+            GUI.SetNextControlName(ChatField);
+            chatInput = GUI.TextField(new Rect(area.x, area.yMax - 34, area.width - 130, 34), chatInput, GameManager.MaxChatLength);
+            if (GUI.Button(new Rect(area.xMax - 120, area.yMax - 34, 120, 34), "SEND") || pressedEnter) SendChat(gm);
+            GUI.enabled = true;
+        }
+
+        private void SendChat(GameManager gm)
+        {
+            if (string.IsNullOrWhiteSpace(chatInput) || Time.time < nextChatAt) return;
+            nextChatAt = Time.time + ChatInterval;
+            if (gm.IsAuthority)
+            {
+                string refusal = gm.PostChat(gm.LocalPlayer.slotIndex, chatInput);
+                if (refusal.Length > 0) ShowToast(refusal);
+            }
+            else
+            {
+                MatchSync.Instance.RequestChat(chatInput);
+            }
+            chatInput = "";
         }
 
         private void DrawEndScreen(bool techWon)
@@ -708,46 +785,55 @@ namespace PCLockdown.UI
             }
             else if (activeSub == SubPanel.AdminBans)
             {
-                var bm = PlayerBanManager.Instance;
-                GUI.Label(new Rect(r.x + 20, r.y + 14, 400, 28), "ADMIN / PLAYER BANS (قابل للإزالة)", headerStyle);
-                GUI.Label(new Rect(r.x + 20, r.y + 44, 460, 24), "حظر حساب/اسم اللاعب فقط (ليس باند هاردوير). اضغطي UNBAN لفك الحظر.", bodyStyle);
-
-                banNameInput = GUI.TextField(new Rect(r.x + 20, r.y + 76, 175, 30), banNameInput);
-                banReasonInput = GUI.TextField(new Rect(r.x + 202, r.y + 76, 175, 30), banReasonInput);
-                if (GUI.Button(new Rect(r.x + 384, r.y + 76, 96, 30), "BAN"))
-                {
-                    if (bm != null && !string.IsNullOrWhiteSpace(banNameInput))
-                    {
-                        string pid = banNameInput.Trim().ToLowerInvariant().Replace(" ", "_");
-                        bm.BanPlayer(pid, banNameInput.Trim(), banReasonInput, "Host");
-                        ShowToast($"تم حظر {banNameInput.Trim()}");
-                        banNameInput = "";
-                    }
-                }
-
-                float by = r.y + 120;
-                if (bm == null || bm.BannedPlayers.Count == 0)
-                {
-                    GUI.Label(new Rect(r.x + 20, by + 20, 460, 30), "لا يوجد لاعبون محظورون حالياً.", bodyStyle);
-                }
-                else
-                {
-                    int shown = 0;
-                    for (int i = bm.BannedPlayers.Count - 1; i >= 0 && shown < 5; i--, shown++)
-                    {
-                        var rec = bm.BannedPlayers[i];
-                        GUI.Box(new Rect(r.x + 20, by, 460, 42), "");
-                        GUI.Label(new Rect(r.x + 28, by + 4, 320, 34), $"{rec.playerName} — {rec.reason} ({rec.bannedAt})", bodyStyle);
-                        if (GUI.Button(new Rect(r.x + 362, by + 6, 110, 30), "UNBAN"))
-                        {
-                            bm.UnbanPlayer(rec.playerId);
-                            ShowToast($"تم فك الحظر عن {rec.playerName}");
-                            break;
-                        }
-                        by += 48;
-                    }
-                }
+                DrawBanPanel(r);
             }
+        }
+
+        private void DrawBanPanel(Rect r)
+        {
+            PlayerBanManager bans = PlayerBanManager.Instance;
+            GameManager gm = GameManager.Instance;
+            GUI.Label(new Rect(r.x + 20, r.y + 14, 400, 28), "ADMIN / CHAT BANS", headerStyle);
+            GUI.Label(new Rect(r.x + 20, r.y + 44, 460, 24), "المحظور ما يقدر يكتب في شات غرفك، وتقدر تفك الحظر في أي وقت.", bodyStyle);
+
+            float y = r.y + 76;
+            if (gm.IsOnline)
+            {
+                int shown = 0;
+                foreach (PlayerSlotInfo player in gm.Players)
+                {
+                    bool isHere = !player.isLocalPlayer && OnlinePlayer.FindClient(player.clientId) != null;
+                    if (!isHere || bans.IsPlayerBanned(gm.AccountOf(player), out _)) continue;
+                    Rect button = new Rect(r.x + 20 + shown % 3 * 154, y + shown / 3 * 30, 148, 26);
+                    if (GUI.Button(button, $"BAN {player.displayName}"))
+                    {
+                        bans.BanPlayer(gm.AccountOf(player), player.displayName, "قرار الهوست", "Host");
+                        ShowToast($"انحظر {player.displayName} من الشات.");
+                    }
+                    shown++;
+                }
+                y += (shown + 2) / 3 * 30 + 8;
+            }
+
+            if (bans.BannedPlayers.Count == 0)
+            {
+                GUI.Label(new Rect(r.x + 20, y, 460, 30), "ما فيه أحد محظور.", bodyStyle);
+                return;
+            }
+            Rect list = new Rect(r.x + 20, y, 466, r.yMax - y - 14);
+            banScroll = GUI.BeginScrollView(list, banScroll, new Rect(0, 0, 446, bans.BannedPlayers.Count * 48));
+            for (int i = bans.BannedPlayers.Count - 1; i >= 0; i--)
+            {
+                PlayerBanRecord record = bans.BannedPlayers[i];
+                float by = (bans.BannedPlayers.Count - 1 - i) * 48;
+                GUI.Box(new Rect(0, by, 446, 42), "");
+                GUI.Label(new Rect(8, by + 4, 320, 34), $"{record.playerName} — {record.reason} ({record.bannedAt})", bodyStyle);
+                if (!GUI.Button(new Rect(334, by + 6, 104, 30), "UNBAN")) continue;
+                bans.UnbanPlayer(record.playerId);
+                ShowToast($"انفك الحظر عن {record.playerName}.");
+                break;
+            }
+            GUI.EndScrollView();
         }
     }
 }

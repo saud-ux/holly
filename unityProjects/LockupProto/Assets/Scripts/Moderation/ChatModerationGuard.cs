@@ -1,70 +1,56 @@
+using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Events;
 
 namespace PCLockdown.Moderation
 {
     /// <summary>
-    /// Filters offensive Arabic/English chat messages and applies warnings before
-    /// issuing a reversible Player/Account ban (NO hardware ban). Host/Admin can unban anytime.
+    /// Checks chat messages for blocked Arabic/English words. Each account gets its own warnings and is then
+    /// banned from the chat (NO hardware ban). The host can unban it anytime. Online, this runs on the host.
     /// </summary>
     public class ChatModerationGuard : MonoBehaviour
     {
+        public static ChatModerationGuard Instance { get; private set; }
+
         [Header("References")]
         [SerializeField] private ProfanityFilter profanityFilter;
         [SerializeField] private PlayerBanManager banManager;
 
         [Header("Enforcement Settings")]
-        [Tooltip("Number of warnings before a reversible account ban is applied (Host can unban anytime).")]
+        [Tooltip("The warning that also bans the account from the chat (Host can unban anytime).")]
         [SerializeField] private int strikesBeforeBan = 2;
 
-        [Header("Events")]
-        public UnityEvent<string> OnMessageApproved;
-        public UnityEvent<string> OnMessageBlocked;
-
-        private int currentStrikes = 0;
+        private readonly Dictionary<string, int> strikes = new Dictionary<string, int>();
 
         private void Awake()
         {
+            Instance = this;
             if (profanityFilter == null) profanityFilter = GetComponent<ProfanityFilter>();
             if (banManager == null) banManager = GetComponent<PlayerBanManager>();
-            if (banManager == null) banManager = PlayerBanManager.Instance;
         }
 
-        public bool ValidateAndSendMessage(string message)
+        /// <summary>When the message may not be shown, refusal says why in words for its writer.</summary>
+        public bool IsAllowed(string accountId, string playerName, string message, out string refusal)
         {
-            return ValidateAndSendMessageForPlayer("local_host", "أنت (Host)", message);
-        }
-
-        public bool ValidateAndSendMessageForPlayer(string playerId, string playerName, string message)
-        {
-            if (banManager == null) banManager = PlayerBanManager.Instance;
-
-            if (banManager != null && banManager.IsPlayerBanned(playerId, out PlayerBanRecord rec))
+            refusal = "";
+            if (banManager.IsPlayerBanned(accountId, out _))
             {
-                OnMessageBlocked?.Invoke($"اللاعب {playerName} محظور حالياً (السبب: {rec.reason}). يمكنك فك الحظر من لوحة Admin / Bans.");
+                refusal = "أنت محظور من الشات. الهوست يقدر يفك الحظر.";
                 return false;
             }
+            if (!profanityFilter.ContainsProfanity(message, out _)) return true;
 
-            if (profanityFilter != null && profanityFilter.ContainsProfanity(message, out _))
+            strikes.TryGetValue(accountId, out int count);
+            count++;
+            if (count < strikesBeforeBan)
             {
-                currentStrikes++;
-                OnMessageBlocked?.Invoke($"تم حظر الرسالة (تحذير {currentStrikes}/{strikesBeforeBan}).");
-
-                if (currentStrikes >= strikesBeforeBan && banManager != null)
-                {
-                    banManager.BanPlayer(playerId, playerName, "ألفاظ غير لائقة في الشات", "Auto-Mod");
-                    currentStrikes = 0;
-                }
+                strikes[accountId] = count;
+                refusal = $"الرسالة فيها كلمة ممنوعة. تحذير {count} من {strikesBeforeBan}.";
                 return false;
             }
-
-            OnMessageApproved?.Invoke(message);
-            return true;
-        }
-
-        public void ResetStrikes()
-        {
-            currentStrikes = 0;
+            strikes.Remove(accountId);
+            banManager.BanPlayer(accountId, playerName, "ألفاظ غير لائقة في الشات", "Auto-Mod");
+            refusal = "الرسالة فيها كلمة ممنوعة، وانحظرت من الشات.";
+            return false;
         }
     }
 }

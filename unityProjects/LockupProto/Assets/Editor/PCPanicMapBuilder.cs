@@ -432,10 +432,10 @@ namespace PCLockdown.EditorTools
             mod.transform.SetParent(sys.transform);
             mod.AddComponent<ProfanityFilter>();
             mod.AddComponent<PlayerBanManager>();
-            ChatModerationGuard guard = mod.AddComponent<ChatModerationGuard>();
+            mod.AddComponent<ChatModerationGuard>();
 
             PCPanicUI ui = sys.AddComponent<PCPanicUI>();
-            ui.Configure(localPC, localPI, guard, localLobbyAnchor, localMatchAnchor);
+            ui.Configure(localPC, localPI, localLobbyAnchor, localMatchAnchor);
 
             // Save scene
             EditorSceneManager.SaveScene(EditorSceneManager.GetActiveScene(), "Assets/Scenes/SampleScene.unity");

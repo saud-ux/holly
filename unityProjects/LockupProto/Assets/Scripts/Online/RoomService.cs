@@ -254,8 +254,10 @@ namespace PCLockdown.Online
             OnMembersChanged?.Invoke();
         }
 
-        /// <summary>Drops invisible characters and rich text tags. Used on names from other players too.</summary>
-        public static string CleanName(string input)
+        public static string CleanName(string input) => CleanText(input, MaxNameLength);
+
+        /// <summary>Drops invisible characters and rich text tags. Used on names and chat from other players.</summary>
+        public static string CleanText(string input, int maxLength)
         {
             StringBuilder clean = new StringBuilder();
             foreach (char c in input ?? "")
@@ -263,8 +265,8 @@ namespace PCLockdown.Online
                 if (char.IsControl(c) || c == '<' || c == '>' || char.GetUnicodeCategory(c) == UnicodeCategory.Format) continue;
                 clean.Append(c);
             }
-            string name = clean.ToString().Trim();
-            return name.Length > MaxNameLength ? name.Substring(0, MaxNameLength).Trim() : name;
+            string text = clean.ToString().Trim();
+            return text.Length > maxLength ? text.Substring(0, maxLength).Trim() : text;
         }
 
         /// <summary>Accepts small letters, spaces and Arabic digits.</summary>

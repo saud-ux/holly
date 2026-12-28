@@ -44,6 +44,8 @@ namespace PCLockdown.Online
         public FixedString64Bytes name;
         public byte character;
         public bool isAlive;
+        /// <summary>That they voted in this meeting. Who they voted for stays with the host.</summary>
+        public bool hasVoted;
 
         public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
         {
@@ -51,11 +53,13 @@ namespace PCLockdown.Online
             serializer.SerializeValue(ref name);
             serializer.SerializeValue(ref character);
             serializer.SerializeValue(ref isAlive);
+            serializer.SerializeValue(ref hasVoted);
         }
 
         public bool Equals(MatchPlayer other)
         {
-            return clientId == other.clientId && name.Equals(other.name) && character == other.character && isAlive == other.isAlive;
+            return clientId == other.clientId && name.Equals(other.name) && character == other.character && isAlive == other.isAlive
+                && hasVoted == other.hasVoted;
         }
     }
 
@@ -66,6 +70,8 @@ namespace PCLockdown.Online
         public bool powerOnline;
         /// <summary>Server time at which the match runs out, so clients count down without being told every second.</summary>
         public double endsAt;
+        /// <summary>Server time at which the meeting ends or, between meetings, the button works again. 0 when neither is waited for.</summary>
+        public double meetingClockEndsAt;
         public byte deliveredPCs;
         public byte impostorCount;
         /// <summary>One bit per server rack that has received its PC.</summary>
@@ -77,6 +83,7 @@ namespace PCLockdown.Online
             serializer.SerializeValue(ref phase);
             serializer.SerializeValue(ref powerOnline);
             serializer.SerializeValue(ref endsAt);
+            serializer.SerializeValue(ref meetingClockEndsAt);
             serializer.SerializeValue(ref deliveredPCs);
             serializer.SerializeValue(ref impostorCount);
             serializer.SerializeValue(ref filledRacks);
@@ -85,7 +92,7 @@ namespace PCLockdown.Online
         public bool Equals(MatchStatus other)
         {
             return matchId == other.matchId && phase == other.phase && powerOnline == other.powerOnline && endsAt.Equals(other.endsAt)
-                && deliveredPCs == other.deliveredPCs && impostorCount == other.impostorCount && filledRacks == other.filledRacks;
+                && meetingClockEndsAt.Equals(other.meetingClockEndsAt) && deliveredPCs == other.deliveredPCs && impostorCount == other.impostorCount && filledRacks == other.filledRacks;
         }
     }
 

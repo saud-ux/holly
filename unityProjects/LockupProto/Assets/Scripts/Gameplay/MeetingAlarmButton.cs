@@ -20,14 +20,13 @@ namespace PCLockdown.Gameplay
         public bool CanInteract(PlayerInteractor interactor)
         {
             if (IsCoolingDown) return false;
-            // Votes are not shared between devices yet
-            if (GameManager.Instance != null && GameManager.Instance.IsOnline) return false;
             return GameManager.Instance != null && GameManager.Instance.CurrentPhase == GamePhase.Playing;
         }
 
         public void Interact(PlayerInteractor interactor)
         {
-            GameManager.Instance?.TriggerEmergencyMeeting(cooldownSeconds);
+            GameManager gm = GameManager.Instance;
+            if (gm != null && gm.TriggerEmergencyMeeting(cooldownSeconds)) gm.Announce($"اجتماع طارئ! طلبه: {interactor.Player.displayName}");
         }
     }
 }

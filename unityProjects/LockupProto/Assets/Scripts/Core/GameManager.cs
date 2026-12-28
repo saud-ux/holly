@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using PCLockdown.Moderation;
 using PCLockdown.Online;
 
 namespace PCLockdown.Core
@@ -45,6 +46,7 @@ namespace PCLockdown.Core
         [SerializeField] private string lastResultMessage = "";
 
         public const int SkipVote = -1;
+        public const int MaxChatLength = 120;
 
         private List<PlayerSlotInfo> players = new List<PlayerSlotInfo>();
         private readonly Dictionary<int, float> botVoteAt = new Dictionary<int, float>();
@@ -85,6 +87,8 @@ namespace PCLockdown.Core
         public event Action OnRosterChanged;
         /// <summary>Short message for the local player (vote result, faulty PC...).</summary>
         public event Action<string> OnNotice;
+        /// <summary>A message in the meeting chat that everyone may see, and who wrote it.</summary>
+        public event Action<PlayerSlotInfo, string> OnChatMessage;
         /// <summary>Raised when a match starts so world objects return to their starting state.</summary>
         public static event Action OnMatchReset;
 
@@ -134,7 +138,7 @@ namespace PCLockdown.Core
 
             if (currentPhase == GamePhase.Meeting)
             {
-                TickMeeting();
+                if (IsAuthority) TickMeeting();
                 return;
             }
 
@@ -204,7 +208,7 @@ namespace PCLockdown.Core
             players = PCPanicConfig.BuildDefault16Roster(impostorCount);
             SetPhase(GamePhase.MainMenu);
             OnRosterChanged?.Invoke();
-            if (!string.IsNullOrEmpty(message)) OnNotice?.Invoke(message);
+            if (!string.IsNullOrEmpty(message)) ShowNotice(message);
         }
 
         private void RefreshOnlineRoster()
@@ -218,19 +222,25 @@ namespace PCLockdown.Core
         /// <summary>Host only: a player's device left the room during the match.</summary>
         public void RemoveOnlinePlayer(int slot)
         {
-            if (currentPhase != GamePhase.Playing || !players[slot].isAlive) return;
+            bool isRunning = currentPhase == GamePhase.Playing || currentPhase == GamePhase.Meeting;
+            if (!isRunning || !players[slot].isAlive) return;
             players[slot].isAlive = false;
             OnRosterChanged?.Invoke();
-            OnNotice?.Invoke($"{players[slot].displayName} طلع من المباراة.");
-            CheckWinConditions();
+            Announce($"{players[slot].displayName} طلع من المباراة.");
+            if (CheckWinConditions()) return;
+            // The others may have been waiting for this vote only
+            if (currentPhase == GamePhase.Meeting && HasEveryoneVoted) ResolveMeeting();
         }
 
         /// <summary>Shows a match decided by the host on another player's device.</summary>
-        public void ShowOnlineMatch(MatchStatus status, float secondsLeft, string result)
+        public void ShowOnlineMatch(MatchStatus status, float secondsLeft, float meetingSeconds, string result)
         {
             impostorCount = status.impostorCount;
             deliveredPCs = status.deliveredPCs;
             remainingTime = secondsLeft;
+            bool isMeeting = status.phase == GamePhase.Meeting;
+            meetingTimer = isMeeting ? meetingSeconds : 0f;
+            meetingCooldown = isMeeting ? 0f : meetingSeconds;
             lastResultMessage = result;
             if (powerOnline != status.powerOnline)
             {
@@ -248,9 +258,17 @@ namespace PCLockdown.Core
             OnRosterChanged?.Invoke();
         }
 
+        /// <summary>Shows a message on this device only.</summary>
         public void ShowNotice(string message)
         {
             OnNotice?.Invoke(message);
+        }
+
+        /// <summary>Shows a message to every player. Online, only the host may call this.</summary>
+        public void Announce(string message)
+        {
+            ShowNotice(message);
+            if (IsOnline) MatchSync.Instance.SendNotice(message);
         }
 
         /// <summary>Puts tasks, parts, benches, racks and the power back to how a match starts.</summary>
@@ -296,7 +314,7 @@ namespace PCLockdown.Core
             {
                 remainingTime = Mathf.Max(0f, remainingTime - 25f);
                 lastResultMessage = "الجهاز فيه قطعة مخرّبة! (-25 ثانية) رجعت القطع لأماكنها.";
-                OnNotice?.Invoke(lastResultMessage);
+                Announce(lastResultMessage);
                 return;
             }
             deliveredPCs++;
@@ -362,8 +380,40 @@ namespace PCLockdown.Core
             else players[targetSlot].votesReceived++;
             OnRosterChanged?.Invoke();
 
-            if (players.TrueForAll(p => !p.isAlive || p.hasVoted)) ResolveMeeting();
+            if (HasEveryoneVoted) ResolveMeeting();
             return true;
+        }
+
+        private bool HasEveryoneVoted => players.TrueForAll(p => !p.isAlive || p.hasVoted);
+
+        /// <summary>
+        /// Shows a living player's message to everyone in the meeting. Online, only the host may call this.
+        /// Returns why the message was refused, in words for its writer, or nothing.
+        /// </summary>
+        public string PostChat(int slot, string message)
+        {
+            if (currentPhase != GamePhase.Meeting || !IsAliveSlot(slot)) return "";
+            string text = RoomService.CleanText(message, MaxChatLength);
+            if (text.Length == 0) return "";
+
+            PlayerSlotInfo writer = players[slot];
+            if (!ChatModerationGuard.Instance.IsAllowed(AccountOf(writer), writer.displayName, text, out string refusal)) return refusal;
+            ShowChat(slot, text);
+            if (IsOnline) MatchSync.Instance.SendChat(slot, text);
+            return "";
+        }
+
+        public void ShowChat(int slot, string message)
+        {
+            if (slot < players.Count) OnChatMessage?.Invoke(players[slot], message);
+        }
+
+        /// <summary>The account that warnings and bans belong to.</summary>
+        public string AccountOf(PlayerSlotInfo player)
+        {
+            if (!IsOnline) return "local_host";
+            OnlinePlayer avatar = OnlinePlayer.FindClient(player.clientId);
+            return avatar != null && avatar.PlayerId.Length > 0 ? avatar.PlayerId : $"client_{player.clientId}";
         }
 
         private bool IsAliveSlot(int slot)
@@ -412,11 +462,9 @@ namespace PCLockdown.Core
 
             meetingCooldown = pendingMeetingCooldown;
             OnRosterChanged?.Invoke();
-            OnNotice?.Invoke(lastResultMessage);
-            if (!CheckWinConditions())
-            {
-                SetPhase(GamePhase.Playing);
-            }
+            Announce(lastResultMessage);
+            // Without an ejection the numbers are the same as before the meeting
+            if (target == null || !CheckWinConditions()) SetPhase(GamePhase.Playing);
         }
 
         private bool CheckWinConditions()
