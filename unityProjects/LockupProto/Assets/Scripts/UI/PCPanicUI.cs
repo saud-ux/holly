@@ -367,7 +367,7 @@ namespace PCLockdown.UI
             GUI.Label(new Rect(cr.x + 12, cr.y + 34, 316, 32), $"0:{secs:00}   |   Players: {gm.Players.Count}/{gm.MaxPlayers}   |   PRACTICE", bodyStyle);
 
             // Host Console on right
-            Rect hr = new Rect(Screen.width - 310, 110, 290, 272);
+            Rect hr = new Rect(Screen.width - 310, 110, 290, 340);
             GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.92f);
             GUI.Box(hr, "", boxStyle);
             GUI.color = Color.white;
@@ -375,14 +375,15 @@ namespace PCLockdown.UI
             GUI.Label(new Rect(hr.x + 16, hr.y + 44, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
 
             DrawImpostorButtons(gm, hr.x + 16, hr.y + 72);
+            DrawThemeButtons(gm, hr.x + 16, hr.y + 116);
             GUI.backgroundColor = new Color(0.16f, 0.72f, 0.36f);
-            if (GUI.Button(new Rect(hr.x + 16, hr.y + 126, 256, 46), "START MATCH", btnStyle))
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 194, 256, 46), "START MATCH", btnStyle))
                 gm.StartMatch();
             GUI.backgroundColor = Color.white;
 
-            if (GUI.Button(new Rect(hr.x + 16, hr.y + 184, 122, 34), "SETTINGS")) activeSub = SubPanel.Settings;
-            if (GUI.Button(new Rect(hr.x + 150, hr.y + 184, 122, 34), "BANS (Admin)")) activeSub = SubPanel.AdminBans;
-            if (GUI.Button(new Rect(hr.x + 16, hr.y + 224, 256, 30), "MAIN MENU")) gm.ReturnToMainMenu();
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 252, 122, 34), "SETTINGS")) activeSub = SubPanel.Settings;
+            if (GUI.Button(new Rect(hr.x + 150, hr.y + 252, 122, 34), "BANS (Admin)")) activeSub = SubPanel.AdminBans;
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 292, 256, 30), "MAIN MENU")) gm.ReturnToMainMenu();
         }
 
         private void DrawNameTags(GameManager gm)
@@ -393,7 +394,7 @@ namespace PCLockdown.UI
             {
                 OnlinePlayer other = player.isLocalPlayer ? null : OnlinePlayer.FindClient(player.clientId);
                 if (other == null) continue;
-                Vector3 aboveHead = other.transform.position + Vector3.up * 2.0f;
+                Vector3 aboveHead = other.transform.position + Vector3.up * 2.05f;
                 Vector3 onScreen = view.WorldToScreenPoint(aboveHead);
                 // Names must not give players away through walls
                 bool isHidden = Physics.Linecast(view.transform.position, aboveHead, ~0, QueryTriggerInteraction.Ignore);
@@ -445,6 +446,20 @@ namespace PCLockdown.UI
             GUI.backgroundColor = Color.white;
         }
 
+        private void DrawThemeButtons(GameManager gm, float x, float y)
+        {
+            GUI.Label(new Rect(x, y, 256, 24), "ملابس الشخصيات", bodyStyle);
+            DrawThemeButton(gm, new Rect(x, y + 26, 124, 34), CrewTheme.Everyday, "ملابس يومية");
+            DrawThemeButton(gm, new Rect(x + 132, y + 26, 124, 34), CrewTheme.Workshop, "فريق الورشة");
+            GUI.backgroundColor = Color.white;
+        }
+
+        private static void DrawThemeButton(GameManager gm, Rect area, CrewTheme theme, string label)
+        {
+            GUI.backgroundColor = gm.CrewTheme == theme ? new Color(0.18f, 0.62f, 0.92f) : Color.gray;
+            if (GUI.Button(area, label)) PCPanicConfig.HostCrewTheme = theme;
+        }
+
         private void DrawOnlineLobbyHUD(GameManager gm)
         {
             RoomService room = RoomService.Instance;
@@ -479,7 +494,9 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(pr.x + 40, y, 240, 22), player.displayName + tags, bodyStyle);
             }
 
-            Rect hr = new Rect(Screen.width - 310, 110, 290, 246);
+            // Only the host has something to choose
+            float choices = room.IsHost ? 68f : 0f;
+            Rect hr = new Rect(Screen.width - 310, 110, 290, 246 + choices);
             GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.92f);
             GUI.Box(hr, "", boxStyle);
             GUI.color = Color.white;
@@ -488,10 +505,11 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "HOST CONSOLE (LOBBY)", headerStyle);
                 GUI.Label(new Rect(hr.x + 16, hr.y + 40, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
                 DrawImpostorButtons(gm, hr.x + 16, hr.y + 66);
+                DrawThemeButtons(gm, hr.x + 16, hr.y + 108);
                 bool canStart = gm.Players.Count >= GameManager.MinOnlinePlayers;
                 GUI.enabled = canStart;
                 GUI.backgroundColor = new Color(0.16f, 0.72f, 0.36f);
-                if (GUI.Button(new Rect(hr.x + 16, hr.y + 108, 256, 40), canStart ? "START MATCH" : "بانتظار لاعب ثاني", btnStyle))
+                if (GUI.Button(new Rect(hr.x + 16, hr.y + 176, 256, 40), canStart ? "START MATCH" : "بانتظار لاعب ثاني", btnStyle))
                     gm.StartMatch();
                 GUI.backgroundColor = Color.white;
                 GUI.enabled = true;
@@ -501,8 +519,8 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "WAITING FOR HOST", headerStyle);
                 GUI.Label(new Rect(hr.x + 16, hr.y + 44, 258, 40), "الهوست هو اللي يبدأ المباراة.", bodyStyle);
             }
-            if (GUI.Button(new Rect(hr.x + 16, hr.y + 158, 256, 30), "SETTINGS")) activeSub = SubPanel.Settings;
-            if (GUI.Button(new Rect(hr.x + 16, hr.y + 196, 256, 34), room.IsHost ? "CLOSE ROOM" : "LEAVE ROOM", btnStyle))
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 158 + choices, 256, 30), "SETTINGS")) activeSub = SubPanel.Settings;
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 196 + choices, 256, 34), room.IsHost ? "CLOSE ROOM" : "LEAVE ROOM", btnStyle))
                 _ = room.LeaveRoomAsync();
         }
 

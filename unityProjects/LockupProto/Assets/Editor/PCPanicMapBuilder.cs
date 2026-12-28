@@ -90,7 +90,7 @@ namespace PCLockdown.EditorTools
                 }
             }
 
-            chars.AddComponent<CrewLineup>().Configure(localPC, crewMembers);
+            chars.AddComponent<CrewLineup>().Configure(localPC, crewMembers, AssetDatabase.LoadAssetAtPath<CrewCatalog>(CrewSetup.CatalogPath));
 
             // =========================================================================
             // 5. CAMERAS, LIGHTING & SYSTEMS

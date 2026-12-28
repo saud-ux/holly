@@ -76,6 +76,8 @@ namespace PCLockdown.Online
         public byte impostorCount;
         /// <summary>How far voices carry, as set by the host.</summary>
         public byte voiceMeters;
+        /// <summary>What everyone wears, as picked by the host.</summary>
+        public CrewTheme crewTheme;
         /// <summary>One bit per server rack that has received its PC.</summary>
         public uint filledRacks;
 
@@ -89,13 +91,15 @@ namespace PCLockdown.Online
             serializer.SerializeValue(ref deliveredPCs);
             serializer.SerializeValue(ref impostorCount);
             serializer.SerializeValue(ref voiceMeters);
+            serializer.SerializeValue(ref crewTheme);
             serializer.SerializeValue(ref filledRacks);
         }
 
         public bool Equals(MatchStatus other)
         {
             return matchId == other.matchId && phase == other.phase && powerOnline == other.powerOnline && endsAt.Equals(other.endsAt)
-                && meetingClockEndsAt.Equals(other.meetingClockEndsAt) && deliveredPCs == other.deliveredPCs && impostorCount == other.impostorCount && voiceMeters == other.voiceMeters && filledRacks == other.filledRacks;
+                && meetingClockEndsAt.Equals(other.meetingClockEndsAt) && deliveredPCs == other.deliveredPCs && impostorCount == other.impostorCount && voiceMeters == other.voiceMeters
+                && crewTheme == other.crewTheme && filledRacks == other.filledRacks;
         }
     }
 

@@ -55,6 +55,7 @@ namespace PCLockdown.Core
         private float pendingMeetingCooldown;
         private int skipVotes;
         private float hostVoiceMeters = PCPanicConfig.ProximityVoiceMeters;
+        private CrewTheme hostCrewTheme;
 
         public int MaxPlayers => maxPlayers;
         public int ImpostorCount => impostorCount;
@@ -76,6 +77,9 @@ namespace PCLockdown.Core
         public MatchWorld World { get; private set; }
         /// <summary>How many metres voices carry. The host decides for the whole room.</summary>
         public float VoiceMeters => IsAuthority ? PCPanicConfig.ProximityVoiceMeters : hostVoiceMeters;
+
+        /// <summary>What the crew wears. The host decides for the whole room.</summary>
+        public CrewTheme CrewTheme => IsAuthority ? PCPanicConfig.HostCrewTheme : hostCrewTheme;
 
         public float MeetingTimer => meetingTimer;
         public float MeetingCooldown => meetingCooldown;
@@ -240,6 +244,7 @@ namespace PCLockdown.Core
         {
             impostorCount = status.impostorCount;
             hostVoiceMeters = Mathf.Max(PCPanicConfig.MinVoiceMeters, status.voiceMeters);
+            hostCrewTheme = status.crewTheme;
             deliveredPCs = status.deliveredPCs;
             remainingTime = secondsLeft;
             bool isMeeting = status.phase == GamePhase.Meeting;

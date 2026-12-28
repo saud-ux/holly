@@ -6,46 +6,40 @@ namespace PCLockdown.Online
 {
     /// <summary>
     /// The 16 characters standing in the lobby. Offline they are placeholders. In an online room they step
-    /// aside and lend their looks and their spots to the real players.
+    /// aside and lend their looks and their spots to the real players. Everyone wears the theme of the room.
     /// </summary>
     public class CrewLineup : MonoBehaviour
     {
-        private const string LookName = "OnlineLook";
-
         [SerializeField] private PlayerController localPlayer;
         [Tooltip("All 16 characters in order. The first one is the local player's own body.")]
         [SerializeField] private List<Transform> crew = new List<Transform>();
+        [Tooltip("The figures of every theme.")]
+        [SerializeField] private CrewCatalog catalog;
 
-        private readonly List<List<GameObject>> bodyParts = new List<List<GameObject>>();
         private readonly List<Pose> spots = new List<Pose>();
+        private CrewBody localBody;
+        private CrewTheme theme;
         private bool isOnline;
         private bool wasInLobby;
-        private int localCharacter = -1;
+        private int localCharacter;
 
         public static CrewLineup Instance { get; private set; }
         public PlayerController LocalPlayer => localPlayer;
         public PlayerInteractor LocalInteractor { get; private set; }
 
-        public void Configure(PlayerController player, List<Transform> characters)
+        public void Configure(PlayerController player, List<Transform> characters, CrewCatalog figures)
         {
             localPlayer = player;
             crew = characters;
+            catalog = figures;
         }
 
         private void Awake()
         {
             Instance = this;
             LocalInteractor = localPlayer.GetComponent<PlayerInteractor>();
-            foreach (Transform member in crew)
-            {
-                List<GameObject> parts = new List<GameObject>();
-                foreach (Transform child in member)
-                {
-                    if (child.GetComponent<MeshRenderer>() != null) parts.Add(child.gameObject);
-                }
-                bodyParts.Add(parts);
-                spots.Add(new Pose(member.position, member.rotation));
-            }
+            localBody = localPlayer.GetComponent<CrewBody>();
+            foreach (Transform member in crew) spots.Add(new Pose(member.position, member.rotation));
         }
 
         // Runs after the phase change has moved the player to the shared lobby anchor
@@ -54,6 +48,13 @@ namespace PCLockdown.Online
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
 
+            localBody.ShowShadowOnly(localPlayer.IsFirstPerson);
+            if (gm.CrewTheme != theme)
+            {
+                theme = gm.CrewTheme;
+                DressEveryone();
+            }
+
             if (gm.IsOnline != isOnline)
             {
                 isOnline = gm.IsOnline;
@@ -61,8 +62,12 @@ namespace PCLockdown.Online
                 {
                     if (member != localPlayer.transform) member.gameObject.SetActive(!isOnline);
                 }
-                if (!isOnline) BecomeCharacter(0);
-                localCharacter = -1;
+                if (!isOnline)
+                {
+                    BecomeCharacter(0);
+                    DressEveryone();
+                }
+                else localCharacter = -1;
             }
             if (!isOnline) return;
 
@@ -70,39 +75,33 @@ namespace PCLockdown.Online
             bool isInLobby = gm.CurrentPhase == GamePhase.Lobby;
             bool cameBack = isInLobby && !wasInLobby;
             wasInLobby = isInLobby;
-            if (me != null && me.Character >= 0 && (me.Character != localCharacter || cameBack))
-            {
-                localCharacter = me.Character;
-                BecomeCharacter(localCharacter);
-            }
+            if (me != null && me.Character >= 0 && (me.Character != localCharacter || cameBack)) BecomeCharacter(me.Character);
         }
 
         private void BecomeCharacter(int character)
         {
-            bool ownLook = character == 0;
-            foreach (GameObject part in bodyParts[0]) part.SetActive(ownLook);
-            if (ownLook) Undress(localPlayer.transform);
-            else Dress(localPlayer.transform, character);
+            localCharacter = character;
+            Dress(localBody, character);
             localPlayer.Teleport(spots[character].position, spots[character].rotation);
         }
 
-        /// <summary>Gives the target the body of one of the 16 characters.</summary>
-        public void Dress(Transform target, int character)
+        private void DressEveryone()
         {
-            Undress(target);
-            Transform look = new GameObject(LookName).transform;
-            look.SetParent(target, false);
-            foreach (GameObject part in bodyParts[character]) Instantiate(part, look).SetActive(true);
+            for (int i = 0; i < crew.Count; i++)
+            {
+                if (crew[i] == localPlayer.transform) Dress(localBody, Mathf.Max(0, localCharacter));
+                else if (crew[i].gameObject.activeSelf) Dress(crew[i].GetComponent<CrewBody>(), i);
+            }
+            foreach (OnlinePlayer player in OnlinePlayer.Spawned)
+            {
+                if (player.Body != null) Dress(player.Body, player.Character);
+            }
         }
 
-        private static void Undress(Transform target)
+        /// <summary>Gives a body the look of one of the 16 characters, in the theme of the room.</summary>
+        public void Dress(CrewBody body, int character)
         {
-            Transform look = target.Find(LookName);
-            if (look == null) return;
-            // Destroy waits for the end of the frame, so free the name now
-            look.name = "OldLook";
-            look.gameObject.SetActive(false);
-            Destroy(look.gameObject);
+            body.Wear(catalog.FigureOf(theme, character));
         }
     }
 }

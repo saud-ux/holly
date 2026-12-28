@@ -37,13 +37,15 @@ namespace PCLockdown.Core
         public const int MaxPlayers = 16;
         public const string GameTitle = "WHO BROKE IT?";
         /// <summary>Change it with every build that is given out: devices with different versions cannot play together.</summary>
-        public const string Version = "v1.3.0";
+        public const string Version = "v1.4.0";
 
         public static int HostImpostorCount = 2;      // 1, 2, or 3
         public const float MinVoiceMeters = 4f;
         public const float MaxVoiceMeters = 35f;
         /// <summary>How far voices carry in the rooms this device hosts. In a room, ask GameManager.VoiceMeters.</summary>
         public static float ProximityVoiceMeters = 18f;
+        /// <summary>What the crew wears in the rooms this device hosts. In a room, ask GameManager.CrewTheme.</summary>
+        public static CrewTheme HostCrewTheme = CrewTheme.Everyday;
         public static bool UseFirstPersonView = true;
         public static float MouseSensitivity = 2.0f;
         public static float MasterVolume = 0.85f;

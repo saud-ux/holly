@@ -13,7 +13,7 @@ namespace PCLockdown.PCBuilding
         [SerializeField] private bool isFaulty = false;
 
         // Held items sit low and to the right, shrunk to fit, so they don't cover the first-person view
-        private static readonly Vector3 HeldOffset = new Vector3(0.30f, 0.12f, 0.35f);
+        public static readonly Vector3 HeldOffset = new Vector3(0.30f, 0.12f, 0.35f);
         private const float MaxHeldSize = 0.28f;
 
         private Rigidbody rb;

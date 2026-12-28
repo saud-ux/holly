@@ -45,6 +45,8 @@ namespace PCLockdown.Online
         public PlayerSecret Secret => secret.Value;
         /// <summary>Where the others see what this player holds.</summary>
         public Transform Hand { get; private set; }
+        /// <summary>How the others see this player. Owners look out of their own body instead.</summary>
+        public CrewBody Body { get; private set; }
         /// <summary>Host only: does things in the match for this player.</summary>
         public PlayerInteractor Interactor { get; private set; }
         /// <summary>This device's own player.</summary>
@@ -97,7 +99,12 @@ namespace PCLockdown.Online
             Account = account.Value.ToString();
             DisplayName = RoomService.CleanName(displayName.Value.ToString());
             // Owners already see their own body
-            if (!IsOwner && CrewLineup.Instance != null) CrewLineup.Instance.Dress(transform, Character);
+            if (!IsOwner && CrewLineup.Instance != null)
+            {
+                Body = gameObject.AddComponent<CrewBody>();
+                Body.Configure(Hand, carryInFront: true);
+                CrewLineup.Instance.Dress(Body, Character);
+            }
             OnPlayersChanged?.Invoke();
         }
 

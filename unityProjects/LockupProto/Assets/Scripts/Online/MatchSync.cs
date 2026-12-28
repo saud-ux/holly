@@ -144,7 +144,8 @@ namespace PCLockdown.Online
                 meetingClockEndsAt = EndTime(Game.CurrentPhase == GamePhase.Meeting ? Game.MeetingTimer : Game.MeetingCooldown, status.Value.meetingClockEndsAt),
                 deliveredPCs = (byte)Game.DeliveredPCs,
                 impostorCount = (byte)Game.ImpostorCount,
-                voiceMeters = (byte)Game.VoiceMeters
+                voiceMeters = (byte)Game.VoiceMeters,
+                crewTheme = Game.CrewTheme
             };
             for (int i = 0; i < World.Racks.Count; i++)
             {
