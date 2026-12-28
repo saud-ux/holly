@@ -1,0 +1,2 @@
+# Git for Windows would break the script otherwise
+*.sh text eol=lf
