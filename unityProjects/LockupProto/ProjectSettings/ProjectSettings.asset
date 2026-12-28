@@ -982,11 +982,11 @@ PlayerSettings:
   activeInputHandler: 2
   windowsGamepadBackendHint: 0
   enableDirectStorage: 0
-  cloudProjectId: 26c09b94-e390-4ff3-b104-ae97f3871648
+  cloudProjectId: f3a4511b-03bf-4c42-8f08-322995da9583
   framebufferDepthMemorylessMode: 0
   qualitySettingsNames: []
-  projectName: LockupProto
-  organizationId: aseel-t-2020
+  projectName: WHO BROKE IT
+  organizationId: unity_f3f5db5923ee809776b2
   cloudEnabled: 0
   legacyClampBlendShapeWeights: 0
   hmiLoadingImage: {fileID: 0}
