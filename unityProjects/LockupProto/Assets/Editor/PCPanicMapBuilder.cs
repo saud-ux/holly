@@ -9,6 +9,7 @@ using PCLockdown.Core;
 using PCLockdown.Environment;
 using PCLockdown.Gameplay;
 using PCLockdown.Moderation;
+using PCLockdown.Online;
 using PCLockdown.PCBuilding;
 using PCLockdown.UI;
 
@@ -352,6 +353,7 @@ namespace PCLockdown.EditorTools
             localMatchAnchor.position = new Vector3(0, 0.15f, -21.8f);
             localMatchAnchor.LookAt(new Vector3(0, 0.15f, 0));
 
+            List<Transform> crewMembers = new List<Transform>();
             PlayerController localPC = null;
             PlayerInteractor localPI = null;
 
@@ -365,12 +367,15 @@ namespace PCLockdown.EditorTools
                 pt.transform.LookAt(new Vector3(lc.x, sp.y, lc.z));
 
                 GameObject crewObj = PCPanicCharacterFactory.BuildCasualCrewMember(i, chars.transform, i == 0 ? localLobbyAnchor.position : sp, lc, isLocalPlayer: (i == 0));
+                crewMembers.Add(crewObj.transform);
                 if (i == 0)
                 {
                     localPC = crewObj.AddComponent<PlayerController>();
                     localPI = crewObj.GetComponent<PlayerInteractor>();
                 }
             }
+
+            chars.AddComponent<CrewLineup>().Configure(localPC, crewMembers);
 
             // =========================================================================
             // 5. CAMERAS, LIGHTING & SYSTEMS

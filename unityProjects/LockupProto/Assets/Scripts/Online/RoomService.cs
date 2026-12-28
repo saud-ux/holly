@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Unity.Netcode;
-using Unity.Netcode.Transports.UTP;
 using Unity.Services.Authentication;
 using Unity.Services.Core;
 using Unity.Services.Multiplayer;
@@ -22,6 +21,8 @@ namespace PCLockdown.Online
         public string name;
         public bool isHost;
         public bool isLocal;
+        /// <summary>Which crew character they are, or -1 until the host has picked.</summary>
+        public int character;
     }
 
     /// <summary>
@@ -114,7 +115,6 @@ namespace PCLockdown.Online
             ISession opened;
             try
             {
-                EnsureNetworkManager();
                 await SignInAsync();
                 opened = await open(new Dictionary<string, PlayerProperty>
                 {
@@ -144,14 +144,6 @@ namespace PCLockdown.Online
             if (!AuthenticationService.Instance.IsSignedIn) await AuthenticationService.Instance.SignInAnonymouslyAsync();
         }
 
-        private static void EnsureNetworkManager()
-        {
-            if (NetworkManager.Singleton != null) return;
-            GameObject host = new GameObject("NetworkManager");
-            UnityTransport transport = host.AddComponent<UnityTransport>();
-            host.AddComponent<NetworkManager>().NetworkConfig = new NetworkConfig { NetworkTransport = transport };
-        }
-
         private void Attach(ISession opened)
         {
             session = opened;
@@ -160,6 +152,7 @@ namespace PCLockdown.Online
             session.SessionHostChanged += HandleHostChanged;
             session.RemovedFromSession += HandleConnectionLost;
             NetworkManager.Singleton.OnClientStopped += HandleNetworkStopped;
+            OnlinePlayer.OnPlayersChanged += RefreshMembers;
 
             // An unfocused window must keep answering, or the player is dropped
             runInBackgroundBefore = Application.runInBackground;
@@ -174,6 +167,7 @@ namespace PCLockdown.Online
             session.SessionHostChanged -= HandleHostChanged;
             session.RemovedFromSession -= HandleConnectionLost;
             if (NetworkManager.Singleton != null) NetworkManager.Singleton.OnClientStopped -= HandleNetworkStopped;
+            OnlinePlayer.OnPlayersChanged -= RefreshMembers;
             session = null;
             Application.runInBackground = runInBackgroundBefore;
         }
@@ -231,7 +225,8 @@ namespace PCLockdown.Online
                     id = player.Id,
                     name = shownName.Length > 0 ? shownName : $"لاعب {members.Count + 1}",
                     isHost = player.Id == session.Host,
-                    isLocal = player.Id == session.CurrentPlayer?.Id
+                    isLocal = player.Id == session.CurrentPlayer?.Id,
+                    character = OnlinePlayer.FindCharacter(player.Id)
                 });
             }
             OnMembersChanged?.Invoke();

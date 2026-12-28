@@ -29,6 +29,7 @@ namespace PCLockdown.Core
         private bool isFirstPerson = true;
 
         public bool IsFirstPerson => isFirstPerson;
+        public Camera ViewCamera => isFirstPerson ? firstPersonCamera : isometricCamera;
 
         public void Configure(Transform eye, Camera fpCam, Camera isoCam)
         {

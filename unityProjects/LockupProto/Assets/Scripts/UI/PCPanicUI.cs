@@ -56,6 +56,7 @@ namespace PCLockdown.UI
         private GUIStyle btnStyle;
         private GUIStyle promptStyle;
         private GUIStyle boxStyle;
+        private GUIStyle nameTagStyle;
         private bool stylesReady = false;
 
         public void Configure(PlayerController pc, PlayerInteractor pi, ChatModerationGuard guard, Transform lobbyPt, Transform matchPt)
@@ -173,6 +174,9 @@ namespace PCLockdown.UI
             promptStyle.normal.textColor = new Color(0.98f, 0.92f, 0.42f);
 
             boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(14, 14, 12, 12) };
+
+            nameTagStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            nameTagStyle.normal.textColor = Color.white;
         }
 
         private void OnGUI()
@@ -288,6 +292,28 @@ namespace PCLockdown.UI
             if (GUI.Button(new Rect(hr.x + 16, hr.y + 224, 256, 30), "MAIN MENU")) gm.ReturnToMainMenu();
         }
 
+        private void DrawNameTags(RoomService room)
+        {
+            Camera view = localPlayer != null ? localPlayer.ViewCamera : null;
+            if (view == null) return;
+            foreach (OnlinePlayer other in OnlinePlayer.Spawned)
+            {
+                if (other.IsOwner) continue;
+                Vector3 head = view.WorldToScreenPoint(other.transform.position + Vector3.up * 2.0f);
+                if (head.z <= 0f) continue;
+                string otherId = other.PlayerId;
+                foreach (RoomMember member in room.Members)
+                {
+                    if (member.id != otherId) continue;
+                    Rect tag = new Rect(head.x - 100, Screen.height - head.y - 24, 200, 24);
+                    GUI.color = Color.black;
+                    GUI.Label(new Rect(tag.x + 1, tag.y + 1, tag.width, tag.height), member.name, nameTagStyle);
+                    GUI.color = Color.white;
+                    GUI.Label(tag, member.name, nameTagStyle);
+                }
+            }
+        }
+
         private void DrawImpostorButtons(GameManager gm, float x, float y)
         {
             for (int i = 1; i <= 3; i++)
@@ -302,6 +328,7 @@ namespace PCLockdown.UI
         private void DrawOnlineLobbyHUD(GameManager gm)
         {
             RoomService room = RoomService.Instance;
+            DrawNameTags(room);
 
             Rect cr = new Rect(Screen.width * 0.5f - 170, 18, 340, 92);
             GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.90f);

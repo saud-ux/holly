@@ -69,7 +69,8 @@ namespace PCLockdown.Core
             List<PlayerSlotInfo> list = new List<PlayerSlotInfo>(members.Count);
             for (int i = 0; i < members.Count; i++)
             {
-                var c = CrewPalette16[i % CrewPalette16.Length];
+                int character = members[i].character >= 0 ? members[i].character : i;
+                var c = CrewPalette16[character];
                 list.Add(new PlayerSlotInfo
                 {
                     slotIndex = i,
