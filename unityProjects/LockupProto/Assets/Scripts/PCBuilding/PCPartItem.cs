@@ -133,8 +133,9 @@ namespace PCLockdown.PCBuilding
             isHeld = true;
             if (rb != null)
             {
+                // Unity rejects a velocity change once the body is kinematic
+                if (!rb.isKinematic) rb.linearVelocity = Vector3.zero;
                 rb.isKinematic = true;
-                rb.linearVelocity = Vector3.zero;
             }
             if (col != null) col.enabled = false;
 

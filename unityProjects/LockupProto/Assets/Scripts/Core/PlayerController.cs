@@ -61,7 +61,8 @@ namespace PCLockdown.Core
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.V))
+            // Without an overview camera, switching would turn off the only camera and freeze the screen
+            if (Input.GetKeyDown(KeyCode.V) && isometricCamera != null)
             {
                 isFirstPerson = !isFirstPerson;
                 PCPanicConfig.UseFirstPersonView = isFirstPerson;
