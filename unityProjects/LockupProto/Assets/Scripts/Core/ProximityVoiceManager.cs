@@ -1,61 +1,104 @@
+using System.Collections.Generic;
 using UnityEngine;
+using PCLockdown.Online;
 
 namespace PCLockdown.Core
 {
     /// <summary>
-    /// Linear 3D Proximity Voice Chat model (4m - 35m adjustable from Settings).
-    /// Any player further than MaxHearingDistance has gain 0.0 (completely silent).
-    /// Wire AttachRemoteAudio(AudioSource) to your voice SDK (Vivox / Photon / Dissonance).
+    /// Who hears whom in an online room. Voices fade with distance, a meeting brings everyone to one table, and the
+    /// living never hear an ejected player. Each device decides this for the voices it plays, so a changed game on
+    /// another device cannot get around it. VoiceRoom carries the sound.
     /// </summary>
     public class ProximityVoiceManager : MonoBehaviour
     {
+        // Vivox passes positions on only a few times a second
+        private const float UpdateInterval = 0.2f;
+
         public static ProximityVoiceManager Instance { get; private set; }
 
-        [SerializeField] private float minFullVolumeMeters = 2.0f;
-        [SerializeField] private float maxHearingMeters = 18.0f;
+        [Tooltip("Enter the first room with the microphone off.")]
         [SerializeField] private bool micMuted = false;
 
-        public float MaxHearingMeters => maxHearingMeters;
-        public bool IsMicMuted => micMuted;
+        private readonly HashSet<string> mutedAccounts = new HashSet<string>();
+        private VoiceRoom voice;
+        private float nextUpdate;
+
+        public VoiceState State => voice.State;
+        public bool IsMicMuted => voice.IsMicMuted;
+
+        private static bool IsMatchRunning => GameManager.Instance.CurrentPhase == GamePhase.Playing || GameManager.Instance.CurrentPhase == GamePhase.Meeting;
+        /// <summary>True when the living do not hear this device's player.</summary>
+        public bool IsLocalPlayerUnheard => IsMatchRunning && GameManager.Instance.IsLocalPlayerEjected;
 
         private void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }
             Instance = this;
-            maxHearingMeters = Mathf.Clamp(PCPanicConfig.ProximityVoiceMeters, 4f, 35f);
+            voice = new VoiceRoom(MayHearAccount) { IsMicMuted = micMuted };
         }
 
-        public void SetMaxHearingDistance(float meters)
+        private void Update()
         {
-            maxHearingMeters = Mathf.Clamp(meters, 4f, 35f);
-            PCPanicConfig.ProximityVoiceMeters = maxHearingMeters;
+            GameManager gm = GameManager.Instance;
+            voice.Enter(gm.IsOnline ? RoomService.Instance.Id : "");
+            voice.Volume = PCPanicConfig.MasterVolume;
+            voice.Tick();
+
+            if (voice.State != VoiceState.On || Time.time < nextUpdate) return;
+            nextUpdate = Time.time + UpdateInterval;
+            MoveVoice(gm);
+            voice.RefreshHearing();
         }
 
-        public void SetMicMuted(bool muted)
+        private void MoveVoice(GameManager gm)
         {
-            micMuted = muted;
+            if (gm.CurrentPhase == GamePhase.Lobby || gm.CurrentPhase == GamePhase.Playing)
+            {
+                Transform head = CrewLineup.Instance.LocalPlayer.ViewCamera.transform;
+                voice.MoveTo(head.position * (VoiceRoom.Reach / gm.VoiceMeters), head.forward, head.up);
+                return;
+            }
+            // Meetings and results are for talking together, wherever everyone stands
+            voice.MoveTo(Vector3.zero, Vector3.forward, Vector3.up);
         }
 
-        /// <summary>
-        /// Computes linear 3D audio gain between listener and speaker.
-        /// Returns 0.0 when speaker is beyond maxHearingMeters.
-        /// </summary>
-        public float ComputeLinearGain(Vector3 listenerPos, Vector3 speakerPos, bool inMeetingOverride = false)
+        public void ToggleMic()
         {
-            if (inMeetingOverride) return 1.0f;
-            float dist = Vector3.Distance(listenerPos, speakerPos);
-            if (dist >= maxHearingMeters) return 0f;
-            if (dist <= minFullVolumeMeters) return 1f;
-            return 1f - ((dist - minFullVolumeMeters) / Mathf.Max(0.01f, maxHearingMeters - minFullVolumeMeters));
+            voice.IsMicMuted = !voice.IsMicMuted;
         }
 
-        public void ConfigureAudioSource(AudioSource src)
+        /// <summary>Whether this device's player has muted another one. Nobody else notices.</summary>
+        public bool IsMuted(PlayerSlotInfo player) => mutedAccounts.Contains(GameManager.Instance.AccountOf(player));
+
+        public void ToggleMuted(PlayerSlotInfo player)
         {
-            if (src == null) return;
-            src.spatialBlend = 1.0f; // 3D audio
-            src.rolloffMode = AudioRolloffMode.Linear;
-            src.minDistance = minFullVolumeMeters;
-            src.maxDistance = maxHearingMeters;
+            string account = GameManager.Instance.AccountOf(player);
+            if (!mutedAccounts.Remove(account)) mutedAccounts.Add(account);
+            voice.RefreshHearing();
+        }
+
+        /// <summary>Whether a player is talking and can be heard here.</summary>
+        public bool IsSpeaking(PlayerSlotInfo player)
+        {
+            if (player.isLocalPlayer && IsMicMuted) return false;
+            return MayHear(player) && voice.IsSpeaking(GameManager.Instance.AccountOf(player));
+        }
+
+        private bool MayHear(PlayerSlotInfo player)
+        {
+            if (IsMuted(player)) return false;
+            return player.isAlive || !IsMatchRunning || GameManager.Instance.IsLocalPlayerEjected;
+        }
+
+        private bool MayHearAccount(string account)
+        {
+            GameManager gm = GameManager.Instance;
+            foreach (PlayerSlotInfo player in gm.Players)
+            {
+                if (gm.AccountOf(player) == account) return MayHear(player);
+            }
+            // Someone in the voice channel who is not a player in this room
+            return false;
         }
     }
 }

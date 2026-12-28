@@ -39,7 +39,7 @@ namespace PCLockdown.Online
         /// <summary>Which of the 16 crew characters this player is, or -1 until the host has picked.</summary>
         public int Character => character.Value;
         /// <summary>The player's id in the room, matching RoomMember.id.</summary>
-        public string PlayerId => playerId.Value.ToString();
+        public string PlayerId { get; private set; } = "";
         /// <summary>Only filled in for this device's own player.</summary>
         public PlayerSecret Secret => secret.Value;
         /// <summary>Where the others see what this player holds.</summary>
@@ -83,6 +83,7 @@ namespace PCLockdown.Online
             spawned.Add(this);
             character.OnValueChanged += HandleCharacterChanged;
             playerId.OnValueChanged += HandleIdChanged;
+            PlayerId = playerId.Value.ToString();
 
             if (IsServer)
             {
@@ -107,7 +108,12 @@ namespace PCLockdown.Online
         }
 
         private void HandleCharacterChanged(int before, int now) => ShowCharacter();
-        private void HandleIdChanged(FixedString64Bytes before, FixedString64Bytes now) => OnPlayersChanged?.Invoke();
+
+        private void HandleIdChanged(FixedString64Bytes before, FixedString64Bytes now)
+        {
+            PlayerId = now.ToString();
+            OnPlayersChanged?.Invoke();
+        }
 
         private void ShowCharacter()
         {

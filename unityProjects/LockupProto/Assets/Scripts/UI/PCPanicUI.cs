@@ -50,6 +50,10 @@ namespace PCLockdown.UI
         private string chatInput = "";
         private float nextChatAt = 0f;
         private float voteSentUntil = 0f;
+        private int lastTypingFrame = -10;
+
+        private static readonly Color SpeakingColor = new Color(0.30f, 0.95f, 0.45f);
+        private VoiceState shownVoice = VoiceState.Off;
 
         private Vector2 banScroll;
         private string joinCodeInput = "";
@@ -127,6 +131,8 @@ namespace PCLockdown.UI
                 }
             }
 
+            WatchVoice();
+
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 if (activeTimedTask != null) CancelTimedTask();
@@ -134,6 +140,19 @@ namespace PCLockdown.UI
                 else if (showCameraOverlay) showCameraOverlay = false;
                 else if (GameManager.Instance != null && GameManager.Instance.CurrentPhase == GamePhase.Playing) activeSub = SubPanel.Settings;
             }
+        }
+
+        private void WatchVoice()
+        {
+            ProximityVoiceManager voice = ProximityVoiceManager.Instance;
+            // M is also a letter, so it does nothing while the player writes in the chat
+            bool isTyping = Time.frameCount - lastTypingFrame <= 2;
+            if (voice.State == VoiceState.On && !isTyping && Input.GetKeyDown(KeyCode.M)) voice.ToggleMic();
+
+            if (voice.State == shownVoice) return;
+            shownVoice = voice.State;
+            if (shownVoice != VoiceState.On) return;
+            ShowToast(voice.IsMicMuted ? "الصوت اشتغل ومايكك مكتوم. اضغط M لفتحه." : "مايكك مفتوح واللي قريب يسمعك. اضغط M لكتمه.");
         }
 
         private void HandleTimedTask(TaskStation station)
@@ -249,6 +268,7 @@ namespace PCLockdown.UI
                     break;
             }
 
+            if (GameManager.Instance.IsOnline) DrawMicButton();
             if (activeSub != SubPanel.None) DrawSubPanel();
             if (Time.time < toastUntil && !string.IsNullOrEmpty(toastMsg))
             {
@@ -258,6 +278,35 @@ namespace PCLockdown.UI
                 GUI.color = Color.white;
                 GUI.Label(tr, toastMsg, promptStyle);
             }
+        }
+
+        private void DrawMicButton()
+        {
+            ProximityVoiceManager voice = ProximityVoiceManager.Instance;
+            Rect bar = new Rect(Screen.width - 254, Screen.height - 52, 240, 36);
+            if (voice.State != VoiceState.On)
+            {
+                GUI.Box(bar, voice.State == VoiceState.Failed ? "الصوت ما اتصل. نعيد المحاولة." : "الصوت يتصل...", btnStyle);
+                return;
+            }
+
+            PlayerSlotInfo me = GameManager.Instance.LocalPlayer;
+            bool isSpeaking = me != null && voice.IsSpeaking(me);
+            GUI.backgroundColor = voice.IsMicMuted ? new Color(0.92f, 0.28f, 0.22f) : isSpeaking ? SpeakingColor : Color.gray;
+            if (GUI.Button(bar, voice.IsMicMuted ? "[M] المايك مكتوم" : "[M] المايك مفتوح", btnStyle)) voice.ToggleMic();
+            GUI.backgroundColor = Color.white;
+            if (voice.IsLocalPlayerUnheard) GUI.Label(new Rect(bar.x, bar.y - 24, bar.width, 22), "أنت مطرود: الأحياء ما يسمعونك", bodyStyle);
+        }
+
+        private static void DrawFrame(Rect area, Color color)
+        {
+            const float Width = 3f;
+            GUI.color = color;
+            GUI.DrawTexture(new Rect(area.x, area.y, area.width, Width), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(area.x, area.yMax - Width, area.width, Width), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(area.x, area.y, Width, area.height), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(area.xMax - Width, area.y, Width, area.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
         }
 
         private void DrawMainMenu()
@@ -354,6 +403,12 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(tag.x + 1, tag.y + 1, tag.width, tag.height), player.displayName, nameTagStyle);
                 GUI.color = IsFellowImpostor(gm, player) ? new Color(1f, 0.45f, 0.40f) : Color.white;
                 GUI.Label(tag, player.displayName, nameTagStyle);
+                if (ProximityVoiceManager.Instance.IsSpeaking(player))
+                {
+                    float width = nameTagStyle.CalcSize(new GUIContent(player.displayName)).x;
+                    GUI.color = SpeakingColor;
+                    GUI.DrawTexture(new Rect(tag.center.x - width * 0.5f, tag.yMax, width, 3), Texture2D.whiteTexture);
+                }
                 GUI.color = Color.white;
             }
         }
@@ -418,6 +473,7 @@ namespace PCLockdown.UI
                 GUI.color = player.outfitColor;
                 GUI.DrawTexture(new Rect(pr.x + 16, y + 4, 14, 14), Texture2D.whiteTexture);
                 GUI.color = Color.white;
+                if (ProximityVoiceManager.Instance.IsSpeaking(player)) DrawFrame(new Rect(pr.x + 11, y - 1, 24, 24), SpeakingColor);
                 string tags = (room.Members[i].isHost ? "  [HOST]" : "") + (player.isLocalPlayer ? "  (أنت)" : "");
                 GUI.Label(new Rect(pr.x + 40, y, 240, 22), player.displayName + tags, bodyStyle);
             }
@@ -431,10 +487,10 @@ namespace PCLockdown.UI
                 GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "HOST CONSOLE (LOBBY)", headerStyle);
                 GUI.Label(new Rect(hr.x + 16, hr.y + 40, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
                 DrawImpostorButtons(gm, hr.x + 16, hr.y + 66);
-                bool canStart = gm.Players.Count >= GameManager.MinOnlinePlayers;
-                GUI.enabled = canStart;
+                string wait = gm.Players.Count < GameManager.MinOnlinePlayers ? "بانتظار لاعب ثاني" : !room.IsListComplete ? "نحدّث قائمة اللاعبين..." : "";
+                GUI.enabled = wait.Length == 0;
                 GUI.backgroundColor = new Color(0.16f, 0.72f, 0.36f);
-                if (GUI.Button(new Rect(hr.x + 16, hr.y + 108, 256, 40), canStart ? "START MATCH" : "بانتظار لاعب ثاني", btnStyle))
+                if (GUI.Button(new Rect(hr.x + 16, hr.y + 108, 256, 40), wait.Length == 0 ? "START MATCH" : wait, btnStyle))
                     gm.StartMatch();
                 GUI.backgroundColor = Color.white;
                 GUI.enabled = true;
@@ -472,8 +528,8 @@ namespace PCLockdown.UI
             GUI.Label(new Rect(28, 48, 300, 22), $"Role: {roleStr}", bodyStyle);
             GUI.color = Color.white;
             GUI.Label(new Rect(28, 70, 300, 22), $"Time: {min:00}:{sec:00}   |   Alive: {aliveCount}/{gm.Players.Count}", bodyStyle);
-            GUI.Label(new Rect(28, 92, 300, 22), $"Power: {(gm.PowerOnline ? "ONLINE" : "OFFLINE (Fix Breaker!)")}   |   Mic: {Mathf.RoundToInt(PCPanicConfig.ProximityVoiceMeters)}m", bodyStyle);
-            GUI.Label(new Rect(28, 114, 300, 42), "WASD Move • RMB Look • [V] Cam • [E] Use • [Q] Drop", bodyStyle);
+            GUI.Label(new Rect(28, 92, 300, 22), $"Power: {(gm.PowerOnline ? "ONLINE" : "OFFLINE (Fix Breaker!)")}   |   Voice: {Mathf.RoundToInt(gm.VoiceMeters)}m", bodyStyle);
+            GUI.Label(new Rect(28, 114, 300, 42), "WASD Move • RMB Look • [V] Cam • [E] Use • [Q] Drop • [M] Mic", bodyStyle);
 
             // Top-right 12 tasks tracker
             if (TaskManager.Instance != null)
@@ -600,13 +656,16 @@ namespace PCLockdown.UI
 
                 if (p.isAlive)
                 {
+                    bool canMute = gm.IsOnline && !p.isLocalPlayer;
                     GUI.enabled = canVote;
-                    if (GUI.Button(new Rect(px + 8, py + 28, 192, 24), "VOTE"))
+                    if (GUI.Button(new Rect(px + 8, py + 28, canMute ? 118 : 192, 24), "VOTE"))
                     {
                         canVote = false;
                         Vote(gm, p.slotIndex);
                     }
                     GUI.enabled = true;
+                    if (canMute) DrawMuteButton(new Rect(px + 130, py + 28, 70, 24), p, "");
+                    if (gm.IsOnline && ProximityVoiceManager.Instance.IsSpeaking(p)) DrawFrame(new Rect(px, py, 208, 58), SpeakingColor);
                 }
                 else
                 {
@@ -623,6 +682,16 @@ namespace PCLockdown.UI
             GUI.enabled = true;
             if (!canVote)
                 GUI.Label(new Rect(r.x + 670, cy + 78, 222, 42), isInRound ? "تم تسجيل صوتك، بانتظار الباقين" : "أنت خارج الجولة", bodyStyle);
+        }
+
+        /// <summary>Mutes or unmutes another player for this device only.</summary>
+        private static void DrawMuteButton(Rect rect, PlayerSlotInfo player, string name)
+        {
+            ProximityVoiceManager voice = ProximityVoiceManager.Instance;
+            bool isMuted = voice.IsMuted(player);
+            GUI.backgroundColor = isMuted ? new Color(0.92f, 0.28f, 0.22f) : Color.white;
+            if (GUI.Button(rect, (isMuted ? "مكتوم " : "كتم ") + name)) voice.ToggleMuted(player);
+            GUI.backgroundColor = Color.white;
         }
 
         private void Vote(GameManager gm, int targetSlot)
@@ -660,6 +729,7 @@ namespace PCLockdown.UI
                 && GUI.GetNameOfFocusedControl() == ChatField;
             GUI.SetNextControlName(ChatField);
             chatInput = GUI.TextField(new Rect(area.x, area.yMax - 34, area.width - 130, 34), chatInput, GameManager.MaxChatLength);
+            if (GUI.GetNameOfFocusedControl() == ChatField) lastTypingFrame = Time.frameCount;
             if (GUI.Button(new Rect(area.xMax - 120, area.yMax - 34, 120, 34), "SEND") || pressedEnter) SendChat(gm);
             GUI.enabled = true;
         }
@@ -708,6 +778,7 @@ namespace PCLockdown.UI
         {
             Rect r = new Rect(Screen.width * 0.5f - 250, Screen.height * 0.5f - 190, 500, 380);
             GUI.color = new Color(0.04f, 0.09f, 0.16f, 0.96f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
             GUI.Box(r, "", boxStyle);
             GUI.color = Color.white;
 
@@ -754,7 +825,7 @@ namespace PCLockdown.UI
                 {
                     GUI.Label(new Rect(r.x + 20, sy, 440, 24), $"Mouse Sensitivity: {PCPanicConfig.MouseSensitivity:0.0}", bodyStyle);
                     PCPanicConfig.MouseSensitivity = GUI.HorizontalSlider(new Rect(r.x + 20, sy + 28, 440, 22), PCPanicConfig.MouseSensitivity, 0.5f, 5f);
-                    GUI.Label(new Rect(r.x + 20, sy + 72, 440, 120), "WASD — Move\nHold Right Mouse — Look (First-Person)\nV — Switch First-Person / Isometric Camera\nE — Interact / Pick Up / Install\nQ — Drop Held Part\nESC — Settings / Close Overlay", bodyStyle);
+                    GUI.Label(new Rect(r.x + 20, sy + 72, 440, 150), "WASD — Move\nHold Right Mouse — Look (First-Person)\nV — Switch First-Person / Isometric Camera\nE — Interact / Pick Up / Install\nQ — Drop Held Part\nM — Mute / Unmute Microphone\nESC — Settings / Close Overlay", bodyStyle);
                 }
                 else if (activeSettingsTab == SettingsTab.Graphics)
                 {
@@ -776,16 +847,30 @@ namespace PCLockdown.UI
                     PCPanicConfig.MasterVolume = GUI.HorizontalSlider(new Rect(r.x + 20, sy + 28, 440, 22), PCPanicConfig.MasterVolume, 0f, 1f);
                     AudioListener.volume = PCPanicConfig.MasterVolume;
 
-                    GUI.Label(new Rect(r.x + 20, sy + 74, 440, 24), $"Proximity Voice Range: {Mathf.RoundToInt(PCPanicConfig.ProximityVoiceMeters)} m  (4m – 35m)", bodyStyle);
-                    float range = GUI.HorizontalSlider(new Rect(r.x + 20, sy + 104, 440, 22), PCPanicConfig.ProximityVoiceMeters, 4f, 35f);
-                    PCPanicConfig.ProximityVoiceMeters = range;
-                    ProximityVoiceManager.Instance?.SetMaxHearingDistance(range);
-                    GUI.Label(new Rect(r.x + 20, sy + 140, 440, 48), "صوت ثلاثي الأبعاد (Linear 3D Audio): أي لاعب أبعد من المسافة المحددة يختفي صوته تماماً.", bodyStyle);
+                    GameManager gm = GameManager.Instance;
+                    GUI.Label(new Rect(r.x + 20, sy + 58, 440, 24), $"Proximity Voice Range: {Mathf.RoundToInt(gm.VoiceMeters)} m  (4m – 35m)", bodyStyle);
+                    GUI.enabled = gm.IsAuthority;
+                    float range = GUI.HorizontalSlider(new Rect(r.x + 20, sy + 84, 440, 22), gm.VoiceMeters, PCPanicConfig.MinVoiceMeters, PCPanicConfig.MaxVoiceMeters);
+                    if (gm.IsAuthority) PCPanicConfig.ProximityVoiceMeters = Mathf.Round(range);
+                    GUI.enabled = true;
+                    GUI.Label(new Rect(r.x + 20, sy + 106, 460, 24), "اللي أبعد من هالمسافة ما ينسمع. مسافة الهوست تمشي على كل الغرفة.", bodyStyle);
+                    if (gm.IsOnline) DrawMuteList(gm, r.x + 20, sy + 136);
                 }
             }
             else if (activeSub == SubPanel.AdminBans)
             {
                 DrawBanPanel(r);
+            }
+        }
+
+        private static void DrawMuteList(GameManager gm, float x, float y)
+        {
+            int shown = 0;
+            foreach (PlayerSlotInfo player in gm.Players)
+            {
+                if (player.isLocalPlayer) continue;
+                DrawMuteButton(new Rect(x + shown % 3 * 154, y + shown / 3 * 27, 148, 24), player, player.displayName);
+                shown++;
             }
         }
 

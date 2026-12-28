@@ -39,7 +39,10 @@ namespace PCLockdown.Core
         public const string Version = "v1.0.4";
 
         public static int HostImpostorCount = 2;      // 1, 2, or 3
-        public static float ProximityVoiceMeters = 18f; // 4m - 35m
+        public const float MinVoiceMeters = 4f;
+        public const float MaxVoiceMeters = 35f;
+        /// <summary>How far voices carry in the rooms this device hosts. In a room, ask GameManager.VoiceMeters.</summary>
+        public static float ProximityVoiceMeters = 18f;
         public static bool UseFirstPersonView = true;
         public static float MouseSensitivity = 2.0f;
         public static float MasterVolume = 0.85f;

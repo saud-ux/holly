@@ -34,16 +34,20 @@ namespace PCLockdown.Online
         public const int MaxNameLength = 16;
         private const string NameProperty = "name";
         private const string SavedNameKey = "WhoBrokeIt.PlayerName";
+        private const int ReloadDelayMs = 2000;
 
         public static RoomService Instance { get; private set; }
 
         private readonly List<RoomMember> members = new List<RoomMember>();
         private ISession session;
         private bool runInBackgroundBefore;
+        private bool isReloading;
 
         public RoomState State { get; private set; } = RoomState.Offline;
         public bool IsHost => session != null && session.IsHost;
         public string Code => session != null ? session.Code : "";
+        /// <summary>The room's long id. Unlike the code nobody outside the room sees it, so it also names the voice channel.</summary>
+        public string Id => session != null ? session.Id : "";
         /// <summary>Why the last attempt to create or join failed, in words for the player.</summary>
         public string LastError { get; private set; } = "";
         public IReadOnlyList<RoomMember> Members => members;
@@ -252,6 +256,29 @@ namespace PCLockdown.Online
                 });
             }
             OnMembersChanged?.Invoke();
+            if (!IsListComplete && !isReloading) _ = ReloadAsync();
+        }
+
+        /// <summary>Whether the list matches the players who are really connected.</summary>
+        public bool IsListComplete => members.Count == OnlinePlayer.Spawned.Count && members.TrueForAll(m => m.avatar != null);
+
+        // The package loses a player from its own list when several join at the same moment, and never notices.
+        // It is also incomplete for a moment whenever someone comes or goes, so it gets some time first.
+        private async Task ReloadAsync()
+        {
+            isReloading = true;
+            ISession current = session;
+            try
+            {
+                await Task.Delay(ReloadDelayMs);
+                if (session == current && !IsListComplete) await current.RefreshAsync();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[RoomService] Could not reload who is in the room: {e.Message}");
+            }
+            isReloading = false;
+            if (this != null) RefreshMembers();
         }
 
         public static string CleanName(string input) => CleanText(input, MaxNameLength);

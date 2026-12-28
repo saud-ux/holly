@@ -54,6 +54,7 @@ namespace PCLockdown.Core
         private float meetingCooldown;
         private float pendingMeetingCooldown;
         private int skipVotes;
+        private float hostVoiceMeters = PCPanicConfig.ProximityVoiceMeters;
 
         public int MaxPlayers => maxPlayers;
         public int ImpostorCount => impostorCount;
@@ -73,6 +74,8 @@ namespace PCLockdown.Core
         /// <summary>True on the device that decides the match: always offline, only the host online.</summary>
         public bool IsAuthority => !IsOnline || RoomService.Instance.IsHost;
         public MatchWorld World { get; private set; }
+        /// <summary>How many metres voices carry. The host decides for the whole room.</summary>
+        public float VoiceMeters => IsAuthority ? PCPanicConfig.ProximityVoiceMeters : hostVoiceMeters;
 
         public float MeetingTimer => meetingTimer;
         public float MeetingCooldown => meetingCooldown;
@@ -236,6 +239,7 @@ namespace PCLockdown.Core
         public void ShowOnlineMatch(MatchStatus status, float secondsLeft, float meetingSeconds, string result)
         {
             impostorCount = status.impostorCount;
+            hostVoiceMeters = Mathf.Max(PCPanicConfig.MinVoiceMeters, status.voiceMeters);
             deliveredPCs = status.deliveredPCs;
             remainingTime = secondsLeft;
             bool isMeeting = status.phase == GamePhase.Meeting;
@@ -290,8 +294,8 @@ namespace PCLockdown.Core
             {
                 if (!IsAuthority || currentPhase != GamePhase.Lobby) return;
                 RefreshOnlineRoster();
-                // Someone may still be connecting
-                if (players.Count < MinOnlinePlayers || players.Exists(p => p.clientId == ulong.MaxValue)) return;
+                // Whoever is missing now would be left out of the whole match
+                if (players.Count < MinOnlinePlayers || !RoomService.Instance.IsListComplete) return;
                 PCPanicConfig.DealRoles(players, PCPanicConfig.LimitImpostors(impostorCount, players.Count));
                 RoomService.Instance.SetLocked(true);
             }
