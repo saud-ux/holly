@@ -9,7 +9,7 @@ namespace PCLockdown.Core
     {
         CollectPCParts,          // 1. المستودع
         BuildPC,                 // 2. الورشة
-        CollectSetupPeripherals, // 3. الكافيتيريا / المخزن
+        CollectSetupPeripherals, // 3. الكافتيريا (الشاشة والكيبورد) وغرفة النوم (الماوس)
         AssembleSetup,           // 4. غرفة السيت أب
         InstallOS,               // 5. غرفة السيت أب (0% -> 100%)
         InstallDrivers,          // 6. غرفة السيت أب
@@ -96,7 +96,7 @@ namespace PCLockdown.Core
             {
                 new GameTaskEntry { id = TaskId.CollectPCParts,          number = 1,  titleAr = "جمع قطع البي سي الثمانية", roomAr = "المستودع",          descriptionAr = "Case, Motherboard, CPU, RAM, NVMe, GPU, PSU, AIO Cooler", isSabotageable = true },
                 new GameTaskEntry { id = TaskId.BuildPC,                 number = 2,  titleAr = "تركيب الجهاز (PC Build)",  roomAr = "الورشة",            descriptionAr = "ركّب القطع بالترتيب الصحيح على طاولة التجميع",            isSabotageable = true },
-                new GameTaskEntry { id = TaskId.CollectSetupPeripherals, number = 3,  titleAr = "جمع ملحقات السيت أب",      roomAr = "الكافيتيريا/المخزن", descriptionAr = "الشاشة + الكيبورد الأبيض/البرتقالي + الماوس",             isSabotageable = true },
+                new GameTaskEntry { id = TaskId.CollectSetupPeripherals, number = 3,  titleAr = "جمع ملحقات السيت أب",      roomAr = "الكافتيريا وغرفة النوم", descriptionAr = "الشاشة + الكيبورد الأبيض/البرتقالي + الماوس",             isSabotageable = true },
                 new GameTaskEntry { id = TaskId.AssembleSetup,           number = 4,  titleAr = "تجميع السيت أب بالكامل",   roomAr = "غرفة السيت أب",     descriptionAr = "ضع الشاشة والكيبورد والماوس بجانب كيس الـ PC",            isSabotageable = false },
                 new GameTaskEntry { id = TaskId.InstallOS,               number = 5,  titleAr = "تثبيت النظام (OS Install)",roomAr = "غرفة السيت أب",     descriptionAr = "تشغيل شريط التثبيت 0% → 100%",                            isSabotageable = true },
                 new GameTaskEntry { id = TaskId.InstallDrivers,          number = 6,  titleAr = "تثبيت التعريفات (Drivers)",roomAr = "غرفة السيت أب",     descriptionAr = "تثبيت تعريفات كرت الشاشة والنظام بعد OS",                 isSabotageable = true },

@@ -27,6 +27,10 @@ namespace PCLockdown.Core
         private float pitch = 0f;
         private float verticalVelocity = 0f;
         private bool isFirstPerson = true;
+        private Vector3 lastStandingPlace;
+
+        // Below the surface of the sea
+        private const float FallHeight = -3f;
 
         public bool IsFirstPerson => isFirstPerson;
         public Camera ViewCamera => isFirstPerson ? firstPersonCamera : isometricCamera;
@@ -109,6 +113,14 @@ namespace PCLockdown.Core
 
             Vector3 velocity = moveDir * spd + Vector3.up * verticalVelocity;
             cc.Move(velocity * Time.deltaTime);
+
+            if (cc.isGrounded) lastStandingPlace = transform.position;
+            else if (transform.position.y < FallHeight)
+            {
+                // The map keeps everybody out of the sea. This is for whoever gets through anyway.
+                verticalVelocity = 0f;
+                Teleport(lastStandingPlace + Vector3.up * 0.1f, transform.rotation);
+            }
         }
 
         public void Teleport(Vector3 pos, Quaternion rot)

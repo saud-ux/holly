@@ -37,7 +37,7 @@ namespace PCLockdown.Core
         public const int MaxPlayers = 16;
         public const string GameTitle = "WHO BROKE IT?";
         /// <summary>Change it with every build that is given out: devices with different versions cannot play together.</summary>
-        public const string Version = "v1.2.0";
+        public const string Version = "v1.3.0";
 
         public static int HostImpostorCount = 2;      // 1, 2, or 3
         public const float MinVoiceMeters = 4f;
