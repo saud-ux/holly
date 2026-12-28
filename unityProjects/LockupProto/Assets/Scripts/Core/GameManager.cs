@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using PCLockdown.Online;
 
 namespace PCLockdown.Core
 {
@@ -61,10 +62,13 @@ namespace PCLockdown.Core
         public string LastResultMessage => lastResultMessage;
         public IReadOnlyList<PlayerSlotInfo> Players => players;
 
+        /// <summary>True while the lobby belongs to an online room.</summary>
+        public bool IsOnline { get; private set; }
+
         public float MeetingTimer => meetingTimer;
         public float MeetingCooldown => meetingCooldown;
 
-        public PlayerSlotInfo LocalPlayer => players.Count > 0 ? players[0] : null;
+        public PlayerSlotInfo LocalPlayer => players.Find(p => p.isLocalPlayer);
         public bool IsLocalPlayerEjected => LocalPlayer != null && !LocalPlayer.isAlive;
 
         public event Action<int, int> OnProgressChanged;
@@ -91,12 +95,26 @@ namespace PCLockdown.Core
             lobbyTimer = lobbyCountdownSeconds;
             SetPhase(startInMainMenu ? GamePhase.MainMenu : GamePhase.Lobby);
             OnRosterChanged?.Invoke();
+
+            RoomService.Instance.OnRoomEntered += EnterOnlineLobby;
+            RoomService.Instance.OnMembersChanged += RefreshOnlineRoster;
+            RoomService.Instance.OnRoomClosed += LeaveOnlineLobby;
+        }
+
+        private void OnDestroy()
+        {
+            if (RoomService.Instance == null) return;
+            RoomService.Instance.OnRoomEntered -= EnterOnlineLobby;
+            RoomService.Instance.OnMembersChanged -= RefreshOnlineRoster;
+            RoomService.Instance.OnRoomClosed -= LeaveOnlineLobby;
         }
 
         private void Update()
         {
             if (currentPhase == GamePhase.Lobby)
             {
+                // An online room waits for its players instead of counting down
+                if (IsOnline) return;
                 if (lobbyTimer > 0f)
                 {
                     lobbyTimer = Mathf.Max(0f, lobbyTimer - Time.deltaTime);
@@ -130,7 +148,7 @@ namespace PCLockdown.Core
         {
             impostorCount = Mathf.Clamp(count, 1, 3);
             PCPanicConfig.HostImpostorCount = impostorCount;
-            players = PCPanicConfig.BuildDefault16Roster(impostorCount);
+            if (!IsOnline) players = PCPanicConfig.BuildDefault16Roster(impostorCount);
             OnRosterChanged?.Invoke();
         }
 
@@ -147,8 +165,34 @@ namespace PCLockdown.Core
             SetPhase(GamePhase.MainMenu);
         }
 
+        private void EnterOnlineLobby()
+        {
+            IsOnline = true;
+            RefreshOnlineRoster();
+            SetPhase(GamePhase.Lobby);
+        }
+
+        private void LeaveOnlineLobby(string message)
+        {
+            IsOnline = false;
+            players = PCPanicConfig.BuildDefault16Roster(impostorCount);
+            SetPhase(GamePhase.MainMenu);
+            OnRosterChanged?.Invoke();
+            if (!string.IsNullOrEmpty(message)) OnNotice?.Invoke(message);
+        }
+
+        private void RefreshOnlineRoster()
+        {
+            if (!IsOnline) return;
+            players = PCPanicConfig.BuildOnlineRoster(RoomService.Instance.Members);
+            OnRosterChanged?.Invoke();
+        }
+
         public void StartMatch()
         {
+            // Matches are not shared between devices yet, so an online room stays in its lobby
+            if (IsOnline) return;
+
             deliveredPCs = 0;
             remainingTime = matchDurationSeconds;
             powerOnline = true;

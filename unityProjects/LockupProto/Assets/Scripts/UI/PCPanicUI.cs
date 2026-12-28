@@ -6,6 +6,7 @@ using PCLockdown.Core;
 using PCLockdown.Environment;
 using PCLockdown.Gameplay;
 using PCLockdown.Moderation;
+using PCLockdown.Online;
 
 namespace PCLockdown.UI
 {
@@ -44,6 +45,7 @@ namespace PCLockdown.UI
             "[System] مرحباً بكم في WHO BROKE IT? (16 لاعب) — ممنوع الشتم (حظر حساب قابل للإزالة من الهوست)."
         };
         private string joinCodeInput = "";
+        private string playerNameInput = "";
         private string toastMsg = "";
         private float toastUntil = 0f;
 
@@ -82,6 +84,7 @@ namespace PCLockdown.UI
 
         private void Start()
         {
+            playerNameInput = RoomService.SavedName;
             if (chatGuard == null) chatGuard = Object.FindAnyObjectByType<ChatModerationGuard>();
             if (chatGuard != null)
             {
@@ -221,8 +224,11 @@ namespace PCLockdown.UI
             GUI.Label(new Rect(62, 118, 320, 38), "16-Player Ocean Research Lab • PC Building & Social Deduction", bodyStyle);
 
             float y = 185;
-            if (GUI.Button(new Rect(62, y, 306, 48), "PLAY — ENTER LOBBY (16)", btnStyle))
+            // Starting practice while a room is opening would pull the player out of it
+            GUI.enabled = RoomService.Instance.State == RoomState.Offline;
+            if (GUI.Button(new Rect(62, y, 306, 48), "PRACTICE (OFFLINE)", btnStyle))
                 GameManager.Instance.EnterLobby();
+            GUI.enabled = true;
             y += 62;
             if (GUI.Button(new Rect(62, y, 306, 46), "SERVER LIST", btnStyle))
                 activeSub = SubPanel.ServerList;
@@ -248,6 +254,11 @@ namespace PCLockdown.UI
         private void DrawLobbyHUD()
         {
             var gm = GameManager.Instance;
+            if (gm.IsOnline)
+            {
+                DrawOnlineLobbyHUD(gm);
+                return;
+            }
             int secs = Mathf.CeilToInt(gm.LobbyTimer);
 
             // Top countdown display matching PDF Page 4 ("MATCH STARTING IN 0:45")
@@ -256,7 +267,7 @@ namespace PCLockdown.UI
             GUI.Box(cr, "", boxStyle);
             GUI.color = Color.white;
             GUI.Label(new Rect(cr.x + 12, cr.y + 8, 316, 26), "MATCH STARTING IN", headerStyle);
-            GUI.Label(new Rect(cr.x + 12, cr.y + 34, 316, 32), $"0:{secs:00}   |   Players: {gm.Players.Count}/{gm.MaxPlayers}   |   Code: {PCPanicConfig.PrivateRoomCode}", bodyStyle);
+            GUI.Label(new Rect(cr.x + 12, cr.y + 34, 316, 32), $"0:{secs:00}   |   Players: {gm.Players.Count}/{gm.MaxPlayers}   |   PRACTICE", bodyStyle);
 
             // Host Console on right
             Rect hr = new Rect(Screen.width - 310, 110, 290, 272);
@@ -266,12 +277,7 @@ namespace PCLockdown.UI
             GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "HOST CONSOLE (LOBBY)", headerStyle);
             GUI.Label(new Rect(hr.x + 16, hr.y + 44, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
 
-            for (int i = 1; i <= 3; i++)
-            {
-                GUI.backgroundColor = gm.ImpostorCount == i ? new Color(0.92f, 0.28f, 0.22f) : Color.gray;
-                if (GUI.Button(new Rect(hr.x + 16 + (i - 1) * 86, hr.y + 72, 78, 34), $"{i} Imp"))
-                    gm.SetImpostorCount(i);
-            }
+            DrawImpostorButtons(gm, hr.x + 16, hr.y + 72);
             GUI.backgroundColor = new Color(0.16f, 0.72f, 0.36f);
             if (GUI.Button(new Rect(hr.x + 16, hr.y + 126, 256, 46), "START MATCH", btnStyle))
                 gm.StartMatch();
@@ -280,6 +286,70 @@ namespace PCLockdown.UI
             if (GUI.Button(new Rect(hr.x + 16, hr.y + 184, 122, 34), "SETTINGS")) activeSub = SubPanel.Settings;
             if (GUI.Button(new Rect(hr.x + 150, hr.y + 184, 122, 34), "BANS (Admin)")) activeSub = SubPanel.AdminBans;
             if (GUI.Button(new Rect(hr.x + 16, hr.y + 224, 256, 30), "MAIN MENU")) gm.ReturnToMainMenu();
+        }
+
+        private void DrawImpostorButtons(GameManager gm, float x, float y)
+        {
+            for (int i = 1; i <= 3; i++)
+            {
+                GUI.backgroundColor = gm.ImpostorCount == i ? new Color(0.92f, 0.28f, 0.22f) : Color.gray;
+                if (GUI.Button(new Rect(x + (i - 1) * 86, y, 78, 34), $"{i} Imp"))
+                    gm.SetImpostorCount(i);
+            }
+            GUI.backgroundColor = Color.white;
+        }
+
+        private void DrawOnlineLobbyHUD(GameManager gm)
+        {
+            RoomService room = RoomService.Instance;
+
+            Rect cr = new Rect(Screen.width * 0.5f - 170, 18, 340, 92);
+            GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.90f);
+            GUI.Box(cr, "", boxStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(cr.x + 16, cr.y + 8, 200, 26), "ROOM CODE", headerStyle);
+            GUI.Label(new Rect(cr.x + 16, cr.y + 32, 230, 54), room.Code, titleStyle);
+            if (GUI.Button(new Rect(cr.x + 248, cr.y + 42, 76, 34), "COPY"))
+            {
+                GUIUtility.systemCopyBuffer = room.Code;
+                ShowToast("انتسخ الكود. أرسله لأصحابك.");
+            }
+
+            Rect pr = new Rect(20, 110, 290, 52 + gm.MaxPlayers * 23);
+            GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.92f);
+            GUI.Box(pr, "", boxStyle);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(pr.x + 16, pr.y + 10, 260, 26), $"PLAYERS ({gm.Players.Count}/{gm.MaxPlayers})", headerStyle);
+            for (int i = 0; i < gm.Players.Count; i++)
+            {
+                PlayerSlotInfo player = gm.Players[i];
+                float y = pr.y + 42 + i * 23;
+                GUI.color = player.outfitColor;
+                GUI.DrawTexture(new Rect(pr.x + 16, y + 4, 14, 14), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                string tags = (room.Members[i].isHost ? "  [HOST]" : "") + (player.isLocalPlayer ? "  (أنت)" : "");
+                GUI.Label(new Rect(pr.x + 40, y, 240, 22), player.displayName + tags, bodyStyle);
+            }
+
+            Rect hr = new Rect(Screen.width - 310, 110, 290, 232);
+            GUI.color = new Color(0.05f, 0.11f, 0.19f, 0.92f);
+            GUI.Box(hr, "", boxStyle);
+            GUI.color = Color.white;
+            if (room.IsHost)
+            {
+                GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "HOST CONSOLE (LOBBY)", headerStyle);
+                GUI.Label(new Rect(hr.x + 16, hr.y + 40, 260, 24), $"Impostors Count: {gm.ImpostorCount}", bodyStyle);
+                DrawImpostorButtons(gm, hr.x + 16, hr.y + 66);
+                GUI.Label(new Rect(hr.x + 16, hr.y + 108, 258, 26), "بدء المباراة أونلاين قيد التطوير.", bodyStyle);
+            }
+            else
+            {
+                GUI.Label(new Rect(hr.x + 16, hr.y + 12, 260, 26), "WAITING FOR HOST", headerStyle);
+                GUI.Label(new Rect(hr.x + 16, hr.y + 44, 258, 40), "الهوست هو اللي يبدأ المباراة.", bodyStyle);
+            }
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 142, 256, 30), "SETTINGS")) activeSub = SubPanel.Settings;
+            if (GUI.Button(new Rect(hr.x + 16, hr.y + 182, 256, 34), room.IsHost ? "CLOSE ROOM" : "LEAVE ROOM", btnStyle))
+                _ = room.LeaveRoomAsync();
         }
 
         private void DrawPlayingHUD()
@@ -484,33 +554,31 @@ namespace PCLockdown.UI
             if (activeSub == SubPanel.ServerList)
             {
                 GUI.Label(new Rect(r.x + 20, r.y + 14, 380, 28), "SERVER LIST (Public Rooms)", headerStyle);
-                string[] servers = { "MENA #1 — 11/16 — Ping 38ms", "EU #2 — 14/16 — Ping 64ms", "ASIA #1 — 8/16 — Ping 92ms" };
-                for (int i = 0; i < servers.Length; i++)
-                {
-                    if (GUI.Button(new Rect(r.x + 20, r.y + 62 + i * 56, 460, 44), $"{servers[i]}   [JOIN]"))
-                    {
-                        activeSub = SubPanel.None;
-                        GameManager.Instance.EnterLobby();
-                    }
-                }
+                GUI.Label(new Rect(r.x + 20, r.y + 62, 460, 50), "ما فيه غرف عامة حاليًا. العب مع أصحابك بكود من PRIVATE ROOM.", bodyStyle);
             }
             else if (activeSub == SubPanel.PrivateRoom)
             {
+                RoomService room = RoomService.Instance;
                 GUI.Label(new Rect(r.x + 20, r.y + 14, 380, 28), "PRIVATE ROOM", headerStyle);
-                GUI.Label(new Rect(r.x + 20, r.y + 56, 460, 26), $"Your Room Code: {PCPanicConfig.PrivateRoomCode}", bodyStyle);
-                if (GUI.Button(new Rect(r.x + 20, r.y + 92, 220, 40), "NEW CODE")) PCPanicConfig.GenerateRoomCode();
-                if (GUI.Button(new Rect(r.x + 260, r.y + 92, 220, 40), "CREATE & ENTER"))
-                {
-                    activeSub = SubPanel.None;
-                    GameManager.Instance.EnterLobby();
-                }
-                GUI.Label(new Rect(r.x + 20, r.y + 160, 260, 24), "Or Join With Code:", bodyStyle);
-                joinCodeInput = GUI.TextField(new Rect(r.x + 20, r.y + 190, 300, 34), joinCodeInput);
-                if (GUI.Button(new Rect(r.x + 330, r.y + 190, 150, 34), "JOIN"))
-                {
-                    activeSub = SubPanel.None;
-                    GameManager.Instance.EnterLobby();
-                }
+
+                GUI.enabled = room.State == RoomState.Offline;
+                GUI.Label(new Rect(r.x + 20, r.y + 56, 460, 24), "اسمك في اللعبة:", bodyStyle);
+                playerNameInput = GUI.TextField(new Rect(r.x + 20, r.y + 82, 460, 34), playerNameInput, RoomService.MaxNameLength);
+                if (GUI.Button(new Rect(r.x + 20, r.y + 130, 460, 44), "CREATE ROOM", btnStyle))
+                    _ = room.CreateRoomAsync(playerNameInput);
+
+                GUI.Label(new Rect(r.x + 20, r.y + 196, 460, 24), "أو ادخل بكود من صاحبك:", bodyStyle);
+                joinCodeInput = GUI.TextField(new Rect(r.x + 20, r.y + 222, 300, 40), joinCodeInput, 12);
+                if (GUI.Button(new Rect(r.x + 330, r.y + 222, 150, 40), "JOIN", btnStyle))
+                    _ = room.JoinRoomAsync(joinCodeInput, playerNameInput);
+                GUI.enabled = true;
+
+                GUI.color = room.State == RoomState.Offline ? new Color(1f, 0.55f, 0.48f) : Color.white;
+                string status = room.State == RoomState.Connecting ? "جاري الاتصال..."
+                    : room.State == RoomState.Leaving ? "جاري الخروج من الغرفة..."
+                    : room.LastError;
+                GUI.Label(new Rect(r.x + 20, r.y + 284, 460, 60), status, bodyStyle);
+                GUI.color = Color.white;
             }
             else if (activeSub == SubPanel.Settings)
             {

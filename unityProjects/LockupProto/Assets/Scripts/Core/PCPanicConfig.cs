@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using PCLockdown.Online;
 
 namespace PCLockdown.Core
 {
@@ -27,7 +28,7 @@ namespace PCLockdown.Core
 
     /// <summary>
     /// Holds 16-player match configuration, host impostor count (1..3), voice range (4m-35m),
-    /// and private room code for WHO BROKE IT?.
+    /// and player rosters for WHO BROKE IT?.
     /// </summary>
     public static class PCPanicConfig
     {
@@ -37,7 +38,6 @@ namespace PCLockdown.Core
 
         public static int HostImpostorCount = 2;      // 1, 2, or 3
         public static float ProximityVoiceMeters = 18f; // 4m - 35m
-        public static string PrivateRoomCode = "PCP-4821";
         public static bool UseFirstPersonView = true;
         public static float MouseSensitivity = 2.0f;
         public static float MasterVolume = 0.85f;
@@ -63,16 +63,24 @@ namespace PCLockdown.Core
             ("خوخي",         "Peach",    new Color(0.95f, 0.62f, 0.46f)),
         };
 
-        public static string GenerateRoomCode()
+        /// <summary>One slot per real player in the room. Roles are not dealt here.</summary>
+        public static List<PlayerSlotInfo> BuildOnlineRoster(IReadOnlyList<RoomMember> members)
         {
-            const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-            System.Text.StringBuilder sb = new System.Text.StringBuilder("PCP-");
-            for (int i = 0; i < 4; i++)
+            List<PlayerSlotInfo> list = new List<PlayerSlotInfo>(members.Count);
+            for (int i = 0; i < members.Count; i++)
             {
-                sb.Append(chars[UnityEngine.Random.Range(0, chars.Length)]);
+                var c = CrewPalette16[i % CrewPalette16.Length];
+                list.Add(new PlayerSlotInfo
+                {
+                    slotIndex = i,
+                    displayName = members[i].name,
+                    colorNameAr = c.nameAr,
+                    outfitColor = c.color,
+                    role = PlayerRole.Technician,
+                    isLocalPlayer = members[i].isLocal
+                });
             }
-            PrivateRoomCode = sb.ToString();
-            return PrivateRoomCode;
+            return list;
         }
 
         public static List<PlayerSlotInfo> BuildDefault16Roster(int impostorCount)
