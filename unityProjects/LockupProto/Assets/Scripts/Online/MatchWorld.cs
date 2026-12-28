@@ -22,11 +22,12 @@ namespace PCLockdown.Online
         public int PartCount => parts.Count + benches.Count;
         public int LoosePartCount => parts.Count;
         public IReadOnlyList<PCWorkbench> Benches => benches;
-        /// <summary>Differs between devices whose scenes don't match, such as an older build.</summary>
+        /// <summary>Differs between devices that run another version of the game or have another scene.</summary>
         public int Fingerprint { get; } = 17;
 
         public MatchWorld()
         {
+            foreach (char c in PCPanicConfig.Version) Fingerprint = unchecked(Fingerprint * 31 + c);
             var found = UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include)
                 .Where(b => b is IInteractable)
                 .Select(b => (key: $"{ScenePath(b.transform)}:{b.GetType().Name}", item: b))

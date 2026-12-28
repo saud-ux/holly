@@ -142,6 +142,8 @@ namespace PCLockdown.Online
             try
             {
                 await SignInAsync();
+                // Lets a device with another version of the game read enough to find out, and say so
+                NetworkManager.Singleton.NetworkConfig.EnsureNetworkVariableLengthSafety = true;
                 opened = await open(new Dictionary<string, PlayerProperty>
                 {
                     { NameProperty, new PlayerProperty(cleanName, VisibilityPropertyOptions.Member) }
